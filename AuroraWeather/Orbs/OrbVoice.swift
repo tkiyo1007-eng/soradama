@@ -7,14 +7,18 @@ enum OrbVoice {
     private static let rainComingThreshold: Double = 60
 
     static func line(for weather: WeatherBundle) -> String {
+        let now = Date()
         var pool = lines(for: weather.kind, isDay: weather.isDay)
         // 今は降っていなくても、このあと雨が来るならそれを最優先で伝える。
         // 「空にひとつも雲がありません」の真下に傘指数82%が並ぶと、
         // どちらの数字も正しくてもアプリが壊れているように見えてしまう。
         if weather.kind.isDry,
-           let probability = weather.maxPrecipitationProbability(withinHours: 12),
+           let probability = weather.maxPrecipitationProbability(withinHours: 12, now: now),
            probability >= rainComingThreshold {
             pool = rainComingLines
+        } else if weather.kind.isDry && !weather.hasCompletePrecipitationForecast(withinHours: 12, now: now) {
+            // 欠けた予報から一日中の晴れを約束しない。
+            pool = [String(localized: "今日の空を、ひと玉に")]
         } else if weather.temperature >= 33 {
             pool = hotLines
         } else if weather.temperature <= 2 {
@@ -30,7 +34,7 @@ enum OrbVoice {
     /// 過去の空玉に対する一言(コレクションの詳細表示用)。
     /// その日と同じ日付シードを使うので、記録当日に表示された一言と概ね一致する。
     static func line(for orb: DailyOrb) -> String {
-        var pool = lines(for: orb.kind, isDay: true)
+        var pool = lines(for: orb.kind, isDay: orb.timeOfDay != .night)
         if orb.tempMax >= 33 {
             pool = hotLines
         } else if orb.tempMax <= 2 {
@@ -42,16 +46,16 @@ enum OrbVoice {
         return pool[index]
     }
 
-    private static let rainComingLines = [
-        String(localized: "今は晴れ、でも傘はお守りに"),
-        String(localized: "このあと空が崩れそうです"),
-        String(localized: "雨の気配がひそんでいます"),
+    static let rainComingLines = [
+        String(localized: "このあと雨や雪が降るかも"),
+        String(localized: "空の変化に気をつけて"),
+        String(localized: "お出かけ前に天気を確認"),
     ]
 
     private static let hotLines = [
         String(localized: "空玉、あつあつです"),
         String(localized: "今日の玉、湯気が出そう"),
-        String(localized: "溶けそうなくらい晴れています"),
+        String(localized: "溶けそうなくらい暑いです"),
     ]
 
     private static let coldLines = [
@@ -64,15 +68,15 @@ enum OrbVoice {
         switch kind {
         case .clear:
             return isDay
-                ? [String(localized: "澄みきった一日になりそう"),
+                ? [String(localized: "澄んだ空が広がっています"),
                    String(localized: "今日の玉、とびきり透明です"),
-                   String(localized: "空にひとつも雲がありません")]
+                   String(localized: "すっきり晴れた空です")]
                 : [String(localized: "静かな夜の玉ができました"),
                    String(localized: "今日は星がよく見えそう"),
                    String(localized: "夜空がひときわ澄んでいます")]
         case .partlyCloudy:
             return [String(localized: "雲がゆっくり流れています"),
-                    String(localized: "晴れと雲、半分こな一日"),
+                    String(localized: "晴れと雲が入りまじる空"),
                     String(localized: "今日の玉、少しふわふわです")]
         case .cloudy:
             return [String(localized: "やわらかい光の一日です"),
@@ -85,7 +89,7 @@ enum OrbVoice {
         case .drizzle:
             return [String(localized: "こまかい雨が降っています"),
                     String(localized: "今日の玉、しっとり濡れています"),
-                    String(localized: "傘は軽めで大丈夫そう")]
+                    String(localized: "小雨の空をひと玉に")]
         case .rain:
             return [String(localized: "雨粒が玉に閉じ込められました"),
                     String(localized: "今日はしっとりした一日です"),

@@ -1,6 +1,9 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "降水確率は情報なし": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Chance of rain unavailable" } } }
+    },
     "データの出典と利用条件": {
       "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Data Sources and Terms" } } }
     },

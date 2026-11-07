@@ -127,6 +127,7 @@ struct SettingsView: View {
                     } label: {
                         Label("データの出典と利用条件", systemImage: "info.circle")
                     }
+                    .accessibilityIdentifier("settings.attribution")
                 } header: {
                     Text("このアプリについて")
                 } footer: {

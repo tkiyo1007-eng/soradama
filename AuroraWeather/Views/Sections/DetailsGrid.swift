@@ -12,30 +12,51 @@ struct DetailsGrid: View {
     var units: UnitSystem = .celsius
 
     /// カード幅・高さは文字サイズ設定に追従させる。
-    /// 固定値のままだと、大きな文字設定で説明文が折り返して見切れていた。
+    /// 幅はスクロール領域内に収め、説明文が増えた分は高さで受け止める。
     @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 176
     @ScaledMetric(relativeTo: .body) private var cardMinHeight: CGFloat = 96
 
+    /// 時間の欠けた予報から「傘は不要」などと判断しない。
+    static func adviceProbability(hours: [HourForecast], limit: Int, now: Date) -> Double? {
+        guard limit > 0 else { return nil }
+        let cutoff = now.addingTimeInterval(-30 * 60)
+        let window = Array(hours.filter { $0.date >= cutoff }.prefix(limit))
+        guard window.count == limit,
+              let first = window.first,
+              first.date <= now.addingTimeInterval(3600),
+              zip(window, window.dropFirst()).allSatisfy({ $0.1.date.timeIntervalSince($0.0.date) == 3600 })
+        else { return nil }
+        let probabilities = window.compactMap(\.precipitationProbability)
+        guard probabilities.count == limit,
+              probabilities.allSatisfy({ $0.isFinite && (0...100).contains($0) })
+        else { return nil }
+        return probabilities.max()
+    }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
                 GlassCard(title: "傘指数", systemImage: "umbrella") {
                     // 「これから出かけて戻ってくるまで」の目安として、直近10時間の予報を見る
                     // (今日1日の最大値だと、夜の雨予報のせいで日中も高い数値のままになってしまう。
                     //  逆に短すぎると、すぐ先の時間ごとの予報と数値が食い違って見える)
-                    UmbrellaIndexView(probability: weather.maxPrecipitationProbability(withinHours: 10))
+                    UmbrellaIndexView(probability: Self.adviceProbability(hours: weather.hours, limit: 10, now: Date()))
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "洗濯指数", systemImage: "tshirt") {
                     // 朝に干して夕方取り込む想定で、直近14時間(日中いっぱい)の予報を見る
                     LaundryIndexView(
                         humidity: weather.humidity,
                         windSpeed: weather.windSpeed,
-                        precipProbability: weather.maxPrecipitationProbability(withinHours: 14)
+                        precipProbability: Self.adviceProbability(hours: weather.hours, limit: 14, now: Date())
                     )
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "体感温度", systemImage: "thermometer.medium") {
                     VStack(alignment: .leading, spacing: 6) {
@@ -49,22 +70,30 @@ struct DetailsGrid: View {
                     }
                     .frame(minHeight: cardMinHeight, alignment: .topLeading)
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "UV指数", systemImage: "sun.max") {
                     UVGaugeView(value: weather.uvIndex)
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "風", systemImage: "wind") {
                     WindCompassView(direction: weather.windDirection, speed: weather.windSpeed, units: units)
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "湿度", systemImage: "humidity") {
                     HumidityView(value: weather.humidity, visibility: weather.visibility, units: units)
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "気圧", systemImage: "gauge.with.needle") {
                     VStack(alignment: .leading, spacing: 6) {
@@ -81,17 +110,33 @@ struct DetailsGrid: View {
                     }
                     .frame(minHeight: cardMinHeight, alignment: .topLeading)
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
 
                 GlassCard(title: "日の出・日の入り", systemImage: "sunrise") {
-                    SunArcView(sunrise: weather.sunrise, sunset: weather.sunset, now: Date(), timeZone: weather.timeZone)
+                    if let sunrise = weather.displaySunrise, let sunset = weather.displaySunset {
+                        SunArcView(sunrise: sunrise, sunset: sunset, now: Date(), timeZone: weather.timeZone)
+                    } else {
+                        Text("データなし")
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .frame(minHeight: cardMinHeight, alignment: .topLeading)
+                    }
                 }
-                .frame(width: cardWidth)
+                .containerRelativeFrame(.horizontal) { availableWidth, _ in
+                    min(cardWidth, availableWidth)
+                }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("日の出 \(weather.sunrise.timeLabel(in: weather.timeZone))、日の入り \(weather.sunset.timeLabel(in: weather.timeZone))")
+                .accessibilityLabel(weather.hasDistinctSunEvents
+                    ? String(localized: "日の出 \(weather.sunrise.timeLabel(in: weather.timeZone))、日の入り \(weather.sunset.timeLabel(in: weather.timeZone))")
+                    : "\(String(localized: "日の出・日の入り"))、\(String(localized: "データなし"))")
             }
+            .scrollTargetLayout()
             .padding(.vertical, 2)
         }
+        .scrollTargetBehavior(.viewAligned)
+        .accessibilityIdentifier("weather.details")
     }
 
     private var apparentComment: String {
@@ -120,13 +165,13 @@ struct UmbrellaIndexView: View {
 
     var accessibilityText: String {
         guard let probability else {
-            return String(localized: "傘指数、情報なし")
+            return String(localized: "傘指数、情報なし。時間別予報が不足しています")
         }
         return String(localized: "これから数時間の降水確率\(Int(probability.rounded()))パーセント、\(judgement.0)")
     }
 
     private var judgement: (String, Color) {
-        guard let probability else { return (String(localized: "情報なし"), Color.white.opacity(0.6)) }
+        guard let probability else { return (String(localized: "時間別予報が不足しています"), Color.white.opacity(0.8)) }
         switch probability {
         case ..<20: return (String(localized: "不要でしょう"), Color(red: 0.55, green: 0.85, blue: 0.6))
         case 20..<50: return (String(localized: "念のため持って"), Color(red: 1.0, green: 0.82, blue: 0.4))
@@ -186,13 +231,13 @@ struct LaundryIndexView: View {
 
     var accessibilityText: String {
         guard let score else {
-            return String(localized: "洗濯指数、情報なし")
+            return String(localized: "洗濯指数、情報なし。時間別予報が不足しています")
         }
         return String(localized: "洗濯指数\(score)点、\(judgement.0)")
     }
 
     private var judgement: (String, Color) {
-        guard let score else { return (String(localized: "情報なし"), Color.white.opacity(0.6)) }
+        guard let score else { return (String(localized: "時間別予報が不足しています"), Color.white.opacity(0.8)) }
         switch score {
         case 80...: return (String(localized: "よく乾きます"), Color(red: 0.55, green: 0.85, blue: 0.6))
         case 60..<80: return (String(localized: "外干しOK"), Color(red: 0.75, green: 0.88, blue: 0.55))

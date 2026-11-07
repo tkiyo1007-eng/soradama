@@ -58,10 +58,12 @@ enum OrbCalendarLayout {
 struct OrbShareImageKey: Hashable {
     let dateKey: String
     let decoration: SeasonalEvent?
+    let novemberAccent: Bool
 
     init(orb: DailyOrb, seasonal: SeasonalContext) {
         dateKey = orb.dateKey
         decoration = seasonal.decoration(for: orb)
+        novemberAccent = seasonal.isNovemberAccent
     }
 }
 
@@ -123,7 +125,7 @@ struct OrbCollectionView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         monthHeader
-                        OrbRecordingGuide(initiallyExpanded: store.orbs.isEmpty) {
+                        OrbRecordingGuide(orbCount: store.orbs.count) {
                             dismiss()
                         }
                         weekdayHeader
@@ -154,6 +156,7 @@ struct OrbCollectionView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("閉じる") { dismiss() }
                         .foregroundStyle(.white)
+                        .accessibilityIdentifier("orb.collection.close")
                 }
             }
             .overlay {
@@ -180,6 +183,9 @@ struct OrbCollectionView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, !isWidgetGuideDismissed else { return }
             Task { await refreshWidgetInstallationState() }
+        }
+        .onChange(of: seasonal.isNovemberAccent) { _, _ in
+            monthShareImage = nil
         }
     }
 
@@ -366,8 +372,17 @@ struct OrbCollectionView: View {
                 selectedOrb = orb
             } label: {
                 VStack(spacing: 3) {
-                    OrbView(orb: orb, size: 38)
+                    NovemberWeatherOrb(orb: orb, size: 38, enabled: seasonal.isNovemberAccent)
                         .seasonalOrbAccent(seasonal.decoration(for: orb), size: 38)
+                        .novemberOrbAccent(seasonal.isNovemberAccent && orb.dateKey.hasPrefix("2026-11-") && orb.season == .autumn, size: 38)
+                        .background {
+                            if seasonal.isNovemberAccent && orb.dateKey.hasPrefix("2026-11-") && orb.season == .autumn {
+                                Circle()
+                                    .fill(Color.orange.opacity(0.18))
+                                    .blur(radius: 8)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                     Text("\(dayNumber)")
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.6))
@@ -378,6 +393,9 @@ struct OrbCollectionView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(orb.isMilestone
+                ? String(localized: "\(orb.dateKey)の特別な空玉クリスタル、\(orb.season.label)の\(orb.timeOfDay.label)、\(orb.kind.label)")
+                : String(localized: "\(orb.dateKey)の空玉、\(orb.season.label)の\(orb.timeOfDay.label)、\(orb.kind.label)")))
         } else {
             VStack(spacing: 3) {
                 Circle()
@@ -625,7 +643,7 @@ struct OrbCollectionView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 8), count: 7), spacing: 10) {
                 ForEach(Array(monthDays.enumerated()), id: \.offset) { _, day in
                     if let day, let orb = store.orb(for: day) {
-                        OrbView(orb: orb, size: 34, animated: false)
+                        NovemberWeatherOrb(orb: orb, size: 34, animated: false, enabled: seasonal.isNovemberAccent)
                     } else {
                         Circle()
                             .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -667,6 +685,7 @@ struct OrbCollectionView: View {
                         orbDetailContent(orb)
                     }
                     .scrollIndicators(.hidden)
+                    .accessibilityIdentifier("orb.detail.scroll")
                 } else {
                     orbDetailContent(orb)
                 }
@@ -704,7 +723,7 @@ struct OrbCollectionView: View {
     /// 玉の詳細の中身。文字が折り返せるよう、1行に固定しない。
     private func orbDetailContent(_ orb: DailyOrb) -> some View {
         VStack(spacing: 14) {
-            OrbView(orb: orb, size: 130)
+            NovemberWeatherOrb(orb: orb, size: 130, enabled: seasonal.isNovemberAccent)
                 .seasonalOrbAccent(seasonal.decoration(for: orb), size: 130)
                 .padding(.top, 8)
             VStack(spacing: 4) {
@@ -712,6 +731,7 @@ struct OrbCollectionView: View {
                     Text(date.formatted(.dateTime.locale(Locale.current).year().month().day().weekday()))
                         .font(.headline)
                         .foregroundStyle(.white)
+                        .accessibilityIdentifier("orb.detail.date")
                 }
                 Text("\(orb.placeName)・\(orb.kind.label)")
                     .font(.subheadline)
@@ -770,6 +790,7 @@ struct OrbCollectionView: View {
                             .background(Color.white.opacity(0.15), in: Capsule())
                     }
                     .accessibilityLabel(Self.singleOrbShareAccessibilityLabel(for: orb))
+                    .accessibilityIdentifier("orb.detail.share")
                 }
                 Button {
                     selectedOrb = nil
@@ -784,6 +805,7 @@ struct OrbCollectionView: View {
                         .background(Color.white.opacity(0.15), in: Capsule())
                         .contentShape(Capsule())
                 }
+                .accessibilityIdentifier("orb.detail.close")
             }
             .padding(.bottom, 8)
         }
@@ -845,7 +867,7 @@ struct OrbCollectionView: View {
     /// 1日ぶんの空玉をSNSに貼れる縦型カード
     func singleOrbShareCard(_ orb: DailyOrb, decoration: SeasonalEvent?) -> some View {
         VStack(spacing: 12) {
-            OrbView(orb: orb, size: 120, animated: false)
+            NovemberWeatherOrb(orb: orb, size: 120, animated: false, enabled: seasonal.isNovemberAccent)
                 .seasonalOrbAccent(decoration, size: 120)
                 // 季節の光の輪は玉の外側まで広がるので、飾りのある日だけ上を空けて切れないようにする
                 .padding(.top, decoration == nil ? 6 : 24)

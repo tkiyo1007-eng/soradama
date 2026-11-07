@@ -369,7 +369,7 @@ final class OrbStore {
     ) -> OrbRecordResult {
         let key = DailyOrb.key(for: Date())
         let isFirstToday = orbs[key] == nil
-        let today = bundle.days.first
+        let today = bundle.dayForecast()
         let kind = today?.kind ?? bundle.kind
 
         let alreadyHasKind = orbs.values.contains { $0.kind == kind }
@@ -396,8 +396,8 @@ final class OrbStore {
             isMilestone: isMilestone,
             timeOfDay: TimeOfDay.at(
                 Date(),
-                sunrise: bundle.sunrise,
-                sunset: bundle.sunset,
+                sunrise: bundle.displaySunrise,
+                sunset: bundle.displaySunset,
                 isDay: bundle.isDay
             ),
             hemisphere: hemisphere

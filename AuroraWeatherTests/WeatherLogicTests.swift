@@ -7,6 +7,101 @@ import Foundation
 /// 画面を見ただけでは間違いに気づきにくいものばかり。
 struct WeatherLogicTests {
 
+    @Test("夜の晴れ玉には夜の一言を選ぶ")
+    func clearNightOrbUsesNightLines() {
+        let nightLines = Set([String(localized: "静かな夜の玉ができました"),
+                              String(localized: "今日は星がよく見えそう"),
+                              String(localized: "夜空がひときわ澄んでいます")])
+        for day in 1...31 {
+            let orb = DailyOrb(dateKey: String(format: "2026-07-%02d", day), kind: .clear,
+                               tempMax: 25, tempMin: 18, humidity: 60,
+                               precipProbability: 0, placeName: "QA", timeOfDay: .night)
+            #expect(nightLines.contains(OrbVoice.line(for: orb)))
+        }
+    }
+
+    @Test("霧雨の玉で傘の大きさを保証しない")
+    func drizzleOrbDoesNotPromiseSmallUmbrella() {
+        for day in 1...31 {
+            let orb = DailyOrb(dateKey: String(format: "2026-07-%02d", day), kind: .drizzle,
+                               tempMax: 25, tempMin: 18, humidity: 90,
+                               precipProbability: 80, placeName: "QA")
+            let line = OrbVoice.line(for: orb)
+            #expect(!line.contains("傘は軽め") && !line.localizedCaseInsensitiveContains("small umbrella should do"))
+        }
+    }
+
+    @Test("高温の雨玉に晴れと断定する一言を付けない")
+    func hotRainOrbDoesNotClaimSunshine() {
+        var seen = Set<String>()
+        for day in 1...31 {
+            let orb = DailyOrb(dateKey: String(format: "2026-07-%02d", day), kind: .rain,
+                               tempMax: 35, tempMin: 25, humidity: 90,
+                               precipProbability: 90, placeName: "QA")
+            let line = OrbVoice.line(for: orb)
+            seen.insert(line)
+            #expect(!line.contains("晴れ") && !line.localizedCaseInsensitiveContains("sunny"))
+        }
+        #expect(seen.count >= 2)
+    }
+
+    @Test("降水の可能性を示す一言は現在の晴れを決めつけない")
+    func comingPrecipitationDoesNotClaimCurrentSunshine() {
+        for line in OrbVoice.rainComingLines {
+            #expect(!line.contains("今は晴れ") && !line.localizedCaseInsensitiveContains("clear for now"))
+        }
+        let now = Date()
+        let snow = [HourForecast(id: 0, date: now, temperature: 1, kind: .snow,
+                                 isDay: true, precipitationProbability: 90)]
+        for kind in [WeatherKind.cloudy, .fog] {
+            let weather = WeatherBundle(fetchedAt: now, timeZoneID: "Asia/Tokyo", temperature: 5,
+                                        apparentTemperature: 4, kind: kind, isDay: true,
+                                        humidity: 90, windSpeed: 2, windDirection: 0, pressure: 1010,
+                                        uvIndex: nil, visibility: nil, sunrise: now, sunset: now,
+                                        hours: snow, days: [])
+            #expect(OrbVoice.rainComingLines.contains(OrbVoice.line(for: weather)))
+        }
+    }
+
+    @Test("雨通知は不正な確率を除き有効な50%以上を選ぶ")
+    func rainNotificationRejectsInvalidProbability() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func hour(_ id: Int, _ probability: Double?, _ offset: Double) -> HourForecast {
+            HourForecast(id: id, date: now.addingTimeInterval(offset), temperature: 20, kind: .clear, isDay: true, precipitationProbability: probability)
+        }
+        let hours = [hour(0, .infinity, 3600), hour(1, 101, 7200), hour(2, 49, 10800), hour(3, 50, 14400)]
+        let candidate = NotificationService.rainCandidate(hours: hours, now: now)
+        #expect(candidate?.hour.id == 3)
+        #expect(candidate?.probability == 50)
+        #expect(NotificationService.rainCandidate(hours: [hour(0, .nan, 3600)], now: now) == nil)
+    }
+
+    @Test("朝の傘案内は欠測や不正値が混じると判断しない")
+    func morningNotificationRequiresValidProbabilities() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func hour(_ id: Int, _ probability: Double?) -> HourForecast {
+            HourForecast(id: id, date: now.addingTimeInterval(Double(id) * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: probability)
+        }
+        let end = now.addingTimeInterval(7200)
+        #expect(NotificationService.morningProbability(hours: [hour(0, 0), hour(1, 100)], from: now, through: end) == 100)
+        for invalid: Double? in [nil, -1, 101, .nan, .infinity, -.infinity] {
+            #expect(NotificationService.morningProbability(hours: [hour(0, 0), hour(1, invalid)], from: now, through: end) == nil)
+        }
+    }
+
+    @Test("朝の傘案内は12時間を連続して覆う予報が必要")
+    func morningNotificationRequiresContinuousCoverage() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let hours = (0..<12).map { i in
+            HourForecast(id: i, date: start.addingTimeInterval(Double(i) * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: 0)
+        }
+        let end = start.addingTimeInterval(12 * 3600)
+        #expect(NotificationService.morningProbability(hours: hours, from: start, through: end) == 0)
+        #expect(NotificationService.morningProbability(hours: Array(hours.dropFirst()), from: start, through: end) == nil)
+        #expect(NotificationService.morningProbability(hours: hours.enumerated().filter { $0.offset != 5 }.map(\.element), from: start, through: end) == nil)
+        #expect(NotificationService.morningProbability(hours: Array(hours.dropLast()), from: start, through: end) == nil)
+    }
+
     // MARK: - 傘指数・洗濯指数が見る時間の窓
 
     /// 「今日1日の最大降水確率」を見ていたせいで、深夜の雨予報のせいで
@@ -111,6 +206,23 @@ struct WeatherLogicTests {
         let sunny = Self.bundle(hours: hours)
         let line = OrbVoice.line(for: sunny)
         #expect(!line.contains("雲がありません"), "傘が必須なのに『雲がありません』と言っている")
+    }
+
+    @Test("予報が足りないときは一日中の晴れを約束しない")
+    func voiceIsNeutralWhenForecastIsIncomplete() {
+        #expect(OrbVoice.line(for: Self.bundle(hours: [])) == String(localized: "今日の空を、ひと玉に"))
+    }
+
+    @Test("時間が飛んだ先の雨を12時間以内の予報に含めない")
+    func distantRainIsNotWithinTwelveHours() {
+        let now = Date()
+        let hours = [
+            HourForecast(id: 0, date: now, temperature: 20, kind: .clear, isDay: true, precipitationProbability: 0),
+            HourForecast(id: 1, date: now.addingTimeInterval(13 * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: 90)
+        ]
+        let weather = Self.bundle(hours: hours)
+        #expect(weather.maxPrecipitationProbability(withinHours: 12, now: now) == 0)
+        #expect(OrbVoice.line(for: weather) == String(localized: "今日の空を、ひと玉に"))
     }
 
     /// 逆に、本当に一日晴れているときは晴れの一言のままであること。

@@ -173,6 +173,30 @@ struct LocalizationTests {
         }
     }
 
+    @Test("使い始めと天気取得失敗の案内に英訳がある")
+    func earlyCollectionAndWeatherFailureStringsAreTranslated() throws {
+        let keys = [
+            "まだ空玉はありません",
+            "「自分の空」の天気を取得できた日に、1日1個ずつ残ります。",
+            "空玉が集まりはじめました",
+            "1日1個、天気を取得できた日の空がカレンダーに並んでいきます。",
+            "今日の空を集めました",
+            "天気を更新できませんでした",
+            "保存済みの天気を表示しています",
+            "取得日時: %@",
+            "天気データの時刻: %@",
+            "天気を取得できませんでした",
+            "取得中…",
+        ]
+        for key in keys {
+            let value = try #require(english(key), "「\(key)」の英訳が無い")
+            #expect(value != key, "「\(key)」が英語版でも日本語のまま")
+            #expect(!value.contains { $0.isHiragana }, "「\(key)」の訳にひらがなが混じっている")
+        }
+        #expect(english("取得日時: %@")?.contains("%@") == true)
+        #expect(english("天気データの時刻: %@")?.contains("%@") == true)
+    }
+
     @Test("2026年ハロウィン期間の文言に英訳がある")
     func halloween2026StringsAreTranslated() throws {
         let keys = [

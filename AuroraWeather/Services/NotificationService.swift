@@ -6,6 +6,32 @@ import UserNotifications
 struct NotificationService {
     static let rainAlertID = "soradama.rainAlert"
 
+    /// 設定や通知センターに触れず、通知に使える予報を選ぶ。
+    static func rainCandidate(hours: [HourForecast], now: Date) -> (hour: HourForecast, probability: Double)? {
+        for hour in hours where hour.date > now.addingTimeInterval(45 * 60) && hour.date < now.addingTimeInterval(12 * 3600) {
+            guard let probability = PrecipitationProbability.valid(hour.precipitationProbability), probability >= 50 else { continue }
+            return (hour, probability)
+        }
+        return nil
+    }
+
+    /// 欠測が混じる予報を「傘なしで大丈夫」と断定しない。
+    static func morningProbability(hours: [HourForecast], from start: Date, through end: Date) -> Double? {
+        guard end > start else { return nil }
+        // 開始時刻を含む1時間の予報から集める。地点と端末の時差が30分単位でも対応する。
+        let window = hours.filter { $0.date > start.addingTimeInterval(-3600) && $0.date <= end }
+            .sorted { $0.date < $1.date }
+        guard let first = window.first, let last = window.last,
+              first.date <= start,
+              first.date.addingTimeInterval(3600) > start,
+              last.date.addingTimeInterval(3600) >= end,
+              zip(window, window.dropFirst()).allSatisfy({ $0.1.date.timeIntervalSince($0.0.date) == 3600 })
+        else { return nil }
+        let values = window.compactMap { PrecipitationProbability.valid($0.precipitationProbability) }
+        guard values.count == window.count else { return nil }
+        return values.max()
+    }
+
     func requestAuthorization() async -> Bool {
         let center = UNUserNotificationCenter.current()
         let granted = try? await center.requestAuthorization(options: [.alert, .sound])
@@ -24,11 +50,8 @@ struct NotificationService {
         center.removePendingNotificationRequests(withIdentifiers: [Self.rainAlertID])
 
         let now = Date()
-        guard let rainHour = weather.hours.first(where: { hour in
-            hour.date > now.addingTimeInterval(45 * 60) &&
-            hour.date < now.addingTimeInterval(12 * 3600) &&
-            (hour.precipitationProbability ?? 0) >= 50
-        }) else { return }
+        guard let candidate = Self.rainCandidate(hours: weather.hours, now: now) else { return }
+        let rainHour = candidate.hour
 
         let fireDate = rainHour.date.addingTimeInterval(-30 * 60)
         guard fireDate > now else { return }
@@ -39,7 +62,7 @@ struct NotificationService {
         content.title = isSnow
             ? String(localized: "☃️ まもなく雪の予報")
             : String(localized: "☔️ まもなく雨の予報")
-        content.body = String(localized: "\(placeName)では\(rainHour.date.hourLabel(in: weather.timeZone))ごろから\(label)の見込みです(降水確率\(Int(rainHour.precipitationProbability ?? 0))%)。")
+        content.body = String(localized: "\(placeName)では\(rainHour.date.hourLabel(in: weather.timeZone))ごろから\(label)の見込みです(降水確率\(Int(candidate.probability))%)。")
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(
@@ -72,11 +95,7 @@ struct NotificationService {
 
         // 通知が鳴る朝7時から日中12時間ぶんの最大降水確率で判定する
         let windowEnd = fireDate.addingTimeInterval(12 * 3600)
-        let probability = weather.hours
-            .filter { $0.date >= fireDate && $0.date <= windowEnd }
-            .compactMap(\.precipitationProbability)
-            .max()
-        guard let probability else { return }
+        guard let probability = Self.morningProbability(hours: weather.hours, from: fireDate, through: windowEnd) else { return }
 
         let content = UNMutableNotificationContent()
         switch probability {

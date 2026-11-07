@@ -16,6 +16,9 @@ struct DataAttributionView: View {
                 Link("気象庁の利用規約", destination: DataAttribution.jmaTerms)
                 Text("気象庁の高解像度降水ナウキャストを地図に重ねて表示しています。")
                     .foregroundStyle(.secondary)
+                Text("表示のため、空玉が一部の画像を分割・加工しています。")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("attribution.radar.processing")
             }
             Section("アプリ内での加工") {
                 Text("空玉では提供データを単位換算し、グラフ・各種指標・空玉として表示しています。提供元による推奨を示すものではありません。")

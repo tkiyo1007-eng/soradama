@@ -24,7 +24,34 @@ struct CurrentHeaderView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 今日の日別予報がない場合は、現在気温を最高・最低として補わない。
+    /// 現地日付の選択を一度だけ行い、表示と読み上げで同じ結果を使う。
+    static func temperatureSummary(
+        placeName: String,
+        weather: WeatherBundle,
+        degrees: (Double) -> String,
+        now: Date
+    ) -> (high: String, low: String, hasDailyForecast: Bool, accessibilityLabel: String) {
+        let day = weather.dayForecast(for: now)
+        let high = day.map { degrees($0.tempMax) } ?? "—"
+        let low = day.map { degrees($0.tempMin) } ?? "—"
+        let label: String
+        if day != nil {
+            label = String(localized: "\(placeName)、\(weather.kind.label)、現在\(degrees(weather.temperature))、最高\(high)、最低\(low)")
+        } else {
+            label = String(localized: "\(placeName)、\(weather.kind.label)、現在\(degrees(weather.temperature))、今日の最高・最低気温は情報なし")
+        }
+        return (high, low, day != nil, label)
+    }
+
+    static func accessibilityLabel(summary: String, voice: String, collapseProgress: Double) -> String {
+        guard 1 - collapseProgress * 1.6 > 0 else { return summary }
+        return String(localized: "\(summary)、\(voice)")
+    }
+
     var body: some View {
+        let summary = Self.temperatureSummary(placeName: placeName, weather: weather, degrees: degrees, now: Date())
+        let voice = OrbVoice.line(for: weather)
         VStack(spacing: 4) {
             HStack(spacing: 5) {
                 if isCurrentLocation {
@@ -67,17 +94,36 @@ struct CurrentHeaderView: View {
                     .font(.title3.weight(.medium))
                     .foregroundStyle(.white.opacity(0.92))
 
-                    HStack(spacing: 14) {
-                        Text("最高 \(degrees(weather.todayMax))")
-                        Text("最低 \(degrees(weather.todayMin))")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            Text("最高 \(summary.high)")
+                            Text("最低 \(summary.low)")
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        VStack(spacing: 4) {
+                            Text("最高 \(summary.high)")
+                            Text("最低 \(summary.low)")
+                        }
                     }
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.top, 2)
 
-                    Text(OrbVoice.line(for: weather))
+                    if !summary.hasDailyForecast {
+                        Text("今日の最高・最低気温は情報なし")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 4)
+                    }
+
+                    Text(voice)
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 6)
                 }
                 .opacity(1 - collapseProgress * 1.6)
@@ -95,10 +141,12 @@ struct CurrentHeaderView: View {
                 .opacity((collapseProgress - 0.6) * 2.5)
             }
         }
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(placeName)、\(weather.kind.label)、現在\(degrees(weather.temperature))、最高\(degrees(weather.todayMax))、最低\(degrees(weather.todayMin))")
+        .accessibilityLabel(Self.accessibilityLabel(summary: summary.accessibilityLabel, voice: voice, collapseProgress: collapseProgress))
+        .accessibilityIdentifier("weather.header")
         .onAppear { animateIn() }
     }
 

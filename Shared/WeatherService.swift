@@ -193,6 +193,7 @@ struct WeatherService {
             latitude: primary.latitude,
             longitude: primary.longitude,
             timezone: primary.timezone,
+            utcOffsetSeconds: primary.utcOffsetSeconds,
             current: primary.current,
             hourly: hourly,
             daily: daily
@@ -203,12 +204,20 @@ struct WeatherService {
         let now = Date(timeIntervalSince1970: response.current.time)
         let isDay = response.current.isDay == 1
 
-        // 現在時刻以降 24 時間分の毎時予報
+        // 既存の未来側25件を保ちつつ、表示用に現在の時間の予報も残す。
+        // 追加した現在の時間は既存の30分基準の傘指数・通知には含めない。
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: response.timezone) ?? .current
+        let currentHour = calendar.dateInterval(of: .hour, for: now)
+        let originalCutoff = now.addingTimeInterval(-1800)
+        var originalCount = 0
         var hours: [HourForecast] = []
         let hourly = response.hourly
         for index in hourly.time.indices {
             let date = Date(timeIntervalSince1970: hourly.time[index])
-            guard date >= now.addingTimeInterval(-1800), hours.count < 25 else { continue }
+            let isOriginal = date >= originalCutoff
+            let isCurrentHour = currentHour?.contains(date) == true
+            guard (isOriginal && originalCount < 25) || (!isOriginal && isCurrentHour) else { continue }
             guard index < hourly.temperature.count, index < hourly.weatherCode.count else { break }
             let probability = hourly.precipitationProbability?.indices.contains(index) == true
                 ? hourly.precipitationProbability?[index] : nil
@@ -220,6 +229,7 @@ struct WeatherService {
                 isDay: Self.isDaytime(date, response: response),
                 precipitationProbability: probability ?? nil
             ))
+            if isOriginal { originalCount += 1 }
         }
 
         var days: [DayForecast] = []
@@ -232,7 +242,7 @@ struct WeatherService {
                 ? daily.precipitationProbabilityMax?[index] : nil
             days.append(DayForecast(
                 id: index,
-                date: Date(timeIntervalSince1970: daily.time[index]),
+                date: Self.dailyDate(daily.time[index], timezone: response.timezone, utcOffsetSeconds: response.utcOffsetSeconds),
                 kind: WeatherKind(wmoCode: daily.weatherCode[index]),
                 tempMax: daily.temperatureMax[index],
                 tempMin: daily.temperatureMin[index],
@@ -240,14 +250,16 @@ struct WeatherService {
             ))
         }
 
-        // UV / 視程は current に無い場合、直近の毎時データで補完する。
-        // それでも無ければ欠測(nil)のまま渡す。0 にすると「弱い」という正常値に見えてしまう。
+        // UV / 視程は現在時刻から30分以内の毎時データで補完する。
+        // 時刻に欠けがある場合、遠い値を現在の情報として表示しない。
+        // 見つからなければ欠測(nil)のまま渡す。0 は正常な値。
         let nearestHourIndex = hourly.time.indices.min { lhs, rhs in
             abs(hourly.time[lhs] - response.current.time) < abs(hourly.time[rhs] - response.current.time)
         }
         var uv: Double? = response.current.uvIndex
         var visibility: Double?
-        if let index = nearestHourIndex {
+        if let index = nearestHourIndex,
+           abs(hourly.time[index] - response.current.time) <= 1800 {
             if uv == nil, let values = hourly.uvIndex, values.indices.contains(index) {
                 uv = values[index]
             }
@@ -256,8 +268,17 @@ struct WeatherService {
             }
         }
 
-        let sunrise = daily.sunrise.first.map { Date(timeIntervalSince1970: $0) } ?? now
-        let sunset = daily.sunset.first.map { Date(timeIntervalSince1970: $0) } ?? now
+        // 旧形式のキャッシュは2つの日時を必須としている。片方でも欠ける場合は
+        // 同じ日時を入れて一組の欠測とし、表示側が実際の時刻として扱わないようにする。
+        let sunrise: Date
+        let sunset: Date
+        if let rise = daily.sunrise.first, let set = daily.sunset.first {
+            sunrise = Date(timeIntervalSince1970: rise)
+            sunset = Date(timeIntervalSince1970: set)
+        } else {
+            sunrise = now
+            sunset = now
+        }
 
         return WeatherBundle(
             fetchedAt: now,
@@ -279,11 +300,32 @@ struct WeatherService {
         )
     }
 
+    /// 日別UNIX値はレスポンスの固定オフセットで日付を示す。夏時間の境界で
+    /// 地点の実オフセットが異なる場合も、提供元の日付を地点の暦で保持する。
+    static func dailyDate(_ timestamp: Double, timezone: String, utcOffsetSeconds: Int?) -> Date {
+        let original = Date(timeIntervalSince1970: timestamp)
+        guard timestamp.isFinite, let offset = utcOffsetSeconds,
+              let sourceZone = TimeZone(secondsFromGMT: offset),
+              let localZone = TimeZone(identifier: timezone) else { return original }
+        var sourceCalendar = Calendar(identifier: .gregorian)
+        sourceCalendar.timeZone = sourceZone
+        var localCalendar = Calendar(identifier: .gregorian)
+        localCalendar.timeZone = localZone
+        let parts = sourceCalendar.dateComponents([.year, .month, .day], from: original)
+        let localParts = localCalendar.dateComponents([.year, .month, .day], from: original)
+        guard parts != localParts else { return original }
+        var noon = parts
+        noon.hour = 12
+        guard let date = localCalendar.date(from: noon) else { return original }
+        return localCalendar.startOfDay(for: date)
+    }
+
     /// その時刻がどの日の日の出〜日の入りに含まれるかで昼夜を判定する
     private static func isDaytime(_ date: Date, response: ForecastResponse) -> Bool {
         let timestamp = date.timeIntervalSince1970
         for index in response.daily.sunrise.indices where index < response.daily.sunset.count {
-            if timestamp >= response.daily.sunrise[index] && timestamp <= response.daily.sunset[index] {
+            if response.daily.sunrise[index] != response.daily.sunset[index],
+               timestamp >= response.daily.sunrise[index] && timestamp <= response.daily.sunset[index] {
                 return true
             }
         }

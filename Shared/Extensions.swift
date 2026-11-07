@@ -46,6 +46,16 @@ extension Date {
         DateFormatterCache.formatter("E", timeZone, template: true).string(from: self)
     }
 
+    /// 地点の現地日付。月と日の並びは利用者のロケールに従う。
+    func monthDayLabel(in timeZone: TimeZone) -> String {
+        DateFormatterCache.formatter("Md", timeZone, template: true).string(from: self)
+    }
+
+    /// 年を含む地点の現地日付。年をまたぐ古いデータも区別できる。
+    func yearMonthDayLabel(in timeZone: TimeZone) -> String {
+        DateFormatterCache.formatter("yMd", timeZone, template: true).string(from: self)
+    }
+
     func isSameDay(as other: Date, in timeZone: TimeZone) -> Bool {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone

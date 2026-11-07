@@ -144,6 +144,7 @@ final class OnboardingFlowTests: XCTestCase {
             if page < 2 {
                 reveal(app.buttons["onboarding.next"], in: app)
                 attachScreenshot(app, named: "maximum-text-page-\(page + 1)-controls")
+                assertForeground(app)
                 app.buttons["onboarding.next"].tap()
             }
         }
@@ -243,11 +244,13 @@ final class OnboardingFlowTests: XCTestCase {
         // if it remains. These are distinct transitions, not retries of a tap.
         let cancelSearch = app.buttons["キャンセル"].firstMatch
         let exitAvailable = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in close.isHittable || cancelSearch.isHittable },
+            predicate: NSPredicate { _, _ in
+                self.isOnScreenAndHittable(close, in: app) || self.isOnScreenAndHittable(cancelSearch, in: app)
+            },
             object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [exitAvailable], timeout: 5), .completed)
-        if cancelSearch.isHittable {
+        if isOnScreenAndHittable(cancelSearch, in: app) {
             cancelSearch.tap()
         } else {
             waitUntilHittable(close)
@@ -270,9 +273,33 @@ final class OnboardingFlowTests: XCTestCase {
         attachScreenshot(app, named: "onboarding-preserved-after-city-cancel")
     }
 
+    /// While search is active the sheet's navigation bar can keep "閉じる" in the
+    /// tree with no on-screen frame. Querying `isHittable` then records
+    /// "Activation point invalid" as a test failure instead of returning false,
+    /// so check that the element is actually on screen first.
+    private func isOnScreenAndHittable(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let visible = element.frame.intersection(app.frame)
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return false }
+        return element.isHittable
+    }
+
     private func tapReachable(_ element: XCUIElement, in app: XCUIApplication) {
         reveal(element, in: app)
+        assertForeground(app)
         element.tap()
+    }
+
+    /// XCUITest reports elements of a backgrounded app as present, and its
+    /// interruption handling silently reactivates the app before a tap. When
+    /// another session launches an app on this Simulator, swipes then land in
+    /// that app and a tap lands mid-transition, which looks like "つぎへ" not
+    /// advancing. Stop with the real cause instead of driving another app.
+    private func assertForeground(_ app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(app.state, .runningForeground,
+                       "Another app took the foreground on this Simulator; use a dedicated Simulator and rerun",
+                       file: file, line: line)
     }
 
     private func waitUntilHittable(_ element: XCUIElement,
@@ -296,6 +323,7 @@ final class OnboardingFlowTests: XCTestCase {
     private func reveal(_ element: XCUIElement, in app: XCUIApplication,
                         file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 5), file: file, line: line)
+        assertForeground(app, file: file, line: line)
         for _ in 0..<8 where !element.isHittable {
             if element.frame.minY < app.frame.minY {
                 app.swipeDown()

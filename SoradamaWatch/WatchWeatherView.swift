@@ -221,10 +221,16 @@ struct WatchWeatherView: View {
                     WeatherIconView(kind: hour.kind, isDay: hour.isDay)
                         .frame(width: 14, height: 14)
                     Spacer()
-                    if let probability = hour.precipitationProbability, probability >= 20 {
-                        Text("\(Int(probability))%")
+                    if let probability = PrecipitationProbability.valid(hour.precipitationProbability) {
+                        if probability >= 20 {
+                            Text("\(Int(probability))%")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
+                        }
+                    } else {
+                        Text("—")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
+                            .accessibilityLabel(Text("降水確率は情報なし"))
                     }
                     Text(degrees(hour.temperature))
                         .font(.caption.weight(.semibold))

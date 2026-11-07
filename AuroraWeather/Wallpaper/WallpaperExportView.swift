@@ -201,8 +201,8 @@ private struct WallpaperComposition: View {
             SkyBackground(
                 kind: weather.kind,
                 isDay: weather.isDay,
-                sunrise: weather.sunrise,
-                sunset: weather.sunset,
+                sunrise: weather.displaySunrise,
+                sunset: weather.displaySunset,
                 staticTime: staticTime
             )
 

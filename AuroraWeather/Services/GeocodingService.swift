@@ -65,7 +65,14 @@ struct GeocodingService {
             throw URLError(.badServerResponse)
         }
         let decoded = try JSONDecoder().decode(GeocodingResponse.self, from: data)
-        return decoded.results ?? []
+        let results = decoded.results ?? []
+        guard results.allSatisfy({
+            $0.latitude.isFinite && (-90...90).contains($0.latitude)
+                && $0.longitude.isFinite && (-180...180).contains($0.longitude)
+        }) else {
+            throw URLError(.cannotParseResponse)
+        }
+        return results
     }
 }
 

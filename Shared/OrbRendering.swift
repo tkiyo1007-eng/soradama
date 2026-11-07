@@ -14,6 +14,8 @@ struct OrbView: View {
     /// 季節の景色(霞・入道雲・うろこ雲・光条)を重ねるか。
     /// 空玉ずかんの「天気」のマスは季節に依存しない見本なので false にする。
     var showsSeason: Bool = true
+    /// 任意の装飾背景。天気・月の模様より奥に描き、未指定時は従来どおり。
+    var backgroundArtwork: String? = nil
 
     /// 玉の中の空の色。時間帯によって朝焼け・夕暮れ・夜空に変わる。
     private var baseColors: [Color] {
@@ -77,6 +79,15 @@ struct OrbView: View {
                 .fill(
                     LinearGradient(colors: baseColors, startPoint: .top, endPoint: .bottom)
                 )
+            if let backgroundArtwork {
+                Image(backgroundArtwork)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
 
             // 気温のにじみ(下方から)
             if let tint = temperatureTint {
@@ -98,8 +109,12 @@ struct OrbView: View {
             }
 
             // 天気の模様
-            weatherPattern
-                .clipShape(Circle())
+            // くもりの写真風背景には雲が含まれるため、従来の雲図形を重ねない。
+            // 雨・雪・夜空などの模様と月は、これまでどおり背景の手前に描く。
+            if backgroundArtwork == nil || orb.kind != .cloudy {
+                weatherPattern
+                    .clipShape(Circle())
+            }
 
             // 季節の空気感(模様の上から薄くかぶせる)
             if showsSeason, let season = seasonTint {

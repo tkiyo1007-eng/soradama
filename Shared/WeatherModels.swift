@@ -6,9 +6,15 @@ struct ForecastResponse: Decodable {
     let latitude: Double
     let longitude: Double
     let timezone: String
+    let utcOffsetSeconds: Int?
     let current: Current
     let hourly: Hourly
     let daily: Daily
+
+    enum CodingKeys: String, CodingKey {
+        case latitude, longitude, timezone, current, hourly, daily
+        case utcOffsetSeconds = "utc_offset_seconds"
+    }
 
     struct Current: Decodable {
         let time: Double
@@ -92,6 +98,14 @@ struct GeoPlace: Decodable, Identifiable {
 
 // MARK: - アプリ内ドメインモデル
 
+/// 降水確率の有効範囲。保存値を変更せず、表示や判断の直前に検証する。
+enum PrecipitationProbability {
+    static func valid(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, (0...100).contains(value) else { return nil }
+        return value
+    }
+}
+
 struct HourForecast: Identifiable, Codable {
     let id: Int
     let date: Date
@@ -133,6 +147,12 @@ struct WeatherBundle: Codable {
     let sunrise: Date
     let sunset: Date
 
+    /// 同じ時刻は、白夜・極夜など日の出入りがない日の応答にも使われる。
+    /// 保存済みの日時は変えず、表示や演出では時刻として扱わない。
+    var hasDistinctSunEvents: Bool { sunrise != sunset }
+    var displaySunrise: Date? { hasDistinctSunEvents ? sunrise : nil }
+    var displaySunset: Date? { hasDistinctSunEvents ? sunset : nil }
+
     let hours: [HourForecast]
     let days: [DayForecast]
 
@@ -163,9 +183,23 @@ struct WeatherBundle: Codable {
     /// 直近 N 時間以内の最大降水確率。傘指数・洗濯指数のように「今から数時間」を
     /// 判断材料にしたい場面で使う。`days.first` の「今日1日の最大値」だと、
     /// 深夜の雨予報のせいで日中ずっと高い数値のままになるなど実感とズレるため。
-    func maxPrecipitationProbability(withinHours limit: Int) -> Double? {
-        let relevant = upcomingHours().prefix(limit).compactMap(\.precipitationProbability)
+    func maxPrecipitationProbability(withinHours limit: Int, now: Date = .now) -> Double? {
+        guard limit > 0 else { return nil }
+        let end = now.addingTimeInterval(Double(limit) * 3600)
+        let relevant = upcomingHours(from: now).filter { $0.date < end }.prefix(limit)
+            .compactMap { PrecipitationProbability.valid($0.precipitationProbability) }
         return relevant.max()
+    }
+
+    /// 判断対象の時間別予報が連続し、すべて有効な確率を持つか。
+    func hasCompletePrecipitationForecast(withinHours limit: Int, now: Date = .now) -> Bool {
+        guard limit > 0 else { return false }
+        let window = Array(upcomingHours(from: now).prefix(limit))
+        guard window.count == limit, let first = window.first,
+              first.date <= now.addingTimeInterval(3600),
+              zip(window, window.dropFirst()).allSatisfy({ $0.1.date.timeIntervalSince($0.0.date) == 3600 })
+        else { return false }
+        return window.allSatisfy { PrecipitationProbability.valid($0.precipitationProbability) != nil }
     }
     var todayMin: Double { dayForecast()?.tempMin ?? temperature }
 }

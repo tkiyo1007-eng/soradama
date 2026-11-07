@@ -5,6 +5,24 @@ import Foundation
 /// 2026年の季節演出は、端末ローカルのグレゴリオ暦で、ハロウィンは10月1日〜31日、
 /// クリスマスは12月1日〜25日だけ有効。期間後に自動で戻り、他の年には開催しないことを固定する。
 struct SeasonalEventTests {
+    @Test("秋の写真風背景は対応する天気と時間帯だけに適用する")
+    func novemberPhotoBackgroundSelection() {
+        func orb(_ kind: WeatherKind, _ time: TimeOfDay, date: String = "2026-11-03", hemisphere: Hemisphere = .northern, milestone: Bool = false) -> DailyOrb {
+            DailyOrb(dateKey: date, kind: kind, tempMax: 20, tempMin: 10, humidity: 50,
+                     precipProbability: nil, placeName: "", isMilestone: milestone,
+                     timeOfDay: time, hemisphere: hemisphere)
+        }
+        #expect(NovemberSkyBackground.artwork(for: orb(.rain, .day), enabled: true) == "AutumnRainSky")
+        #expect(NovemberSkyBackground.artwork(for: orb(.clear, .night), enabled: true) == "AutumnNightSky")
+        #expect(NovemberSkyBackground.artwork(for: orb(.rain, .night), enabled: true) == "AutumnRainNightSky")
+        #expect(NovemberSkyBackground.artwork(for: orb(.cloudy, .day), enabled: true) == "AutumnCloudSky")
+        #expect(NovemberSkyBackground.artwork(for: orb(.cloudy, .night), enabled: true) == nil)
+        #expect(NovemberSkyBackground.artwork(for: orb(.snow, .day), enabled: true) == nil)
+        #expect(NovemberSkyBackground.artwork(for: orb(.rain, .day), enabled: false) == nil)
+        #expect(NovemberSkyBackground.artwork(for: orb(.rain, .day, date: "2026-10-31"), enabled: true) == nil)
+        #expect(NovemberSkyBackground.artwork(for: orb(.rain, .day, hemisphere: .southern), enabled: true) == nil)
+        #expect(NovemberSkyBackground.artwork(for: orb(.rain, .day, milestone: true), enabled: true) == nil)
+    }
     private func calendar(_ identifier: String, kind: Calendar.Identifier = .gregorian) -> Calendar {
         var calendar = Calendar(identifier: kind)
         calendar.timeZone = TimeZone(identifier: identifier)!
@@ -94,6 +112,20 @@ struct SeasonalEventTests {
         #expect(context.todayKey == DailyOrb.key(for: now))
     }
 
+    @Test("11月の葉は12月のクリスマス演出に引き継ぐ")
+    func novemberAccentBoundaries() {
+        let zone = "Asia/Tokyo"
+        let cal = calendar(zone)
+        func context(_ stamp: String) -> SeasonalContext {
+            SeasonalContext.live(now: date(stamp, in: zone), calendar: cal)
+        }
+        #expect(!context("2026-10-31 23:59:59").isNovemberAccent)
+        #expect(context("2026-11-01 00:00:00").isNovemberAccent)
+        #expect(context("2026-11-30 23:59:59").isNovemberAccent)
+        #expect(!context("2026-12-01 00:00:00").isNovemberAccent)
+        #expect(context("2026-12-01 00:00:00").isChristmas)
+    }
+
     @Test("画面用の状態は既定で開催なし")
     func defaultContextIsInactive() {
         let orb = DailyOrb(
@@ -142,6 +174,11 @@ struct SeasonalEventTests {
                 == OrbShareImageKey(orb: orb("2026-10-20"), seasonal: now))
         #expect(OrbShareImageKey(orb: orb("2026-10-20"), seasonal: now)
                 != OrbShareImageKey(orb: orb("2026-10-19"), seasonal: now))
+
+        // 11月の空の画像を適用する期間が終われば、開いている詳細の共有画像も更新する。
+        let novemberOrb = orb("2026-11-15")
+        #expect(OrbShareImageKey(orb: novemberOrb, seasonal: context("2026-11-30 23:59:59"))
+                != OrbShareImageKey(orb: novemberOrb, seasonal: context("2026-12-01 00:00:00")))
     }
 
     // MARK: - クリスマス

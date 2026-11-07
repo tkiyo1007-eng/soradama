@@ -78,9 +78,116 @@ extension SeasonalContext {
     }
 }
 
+/// 保存済みの天気と時間帯に合う背景だけを選ぶ。画像を持たない組み合わせは既存描画を使う。
+enum NovemberSkyBackground {
+    static func artwork(for orb: DailyOrb, enabled: Bool) -> String? {
+        guard enabled, orb.dateKey.hasPrefix("2026-11-"), orb.season == .autumn,
+              !orb.isMilestone else { return nil }
+        switch (orb.kind, orb.timeOfDay) {
+        case (.clear, .night): return "AutumnNightSky"
+        case (.rain, .day): return "AutumnRainSky"
+        case (.rain, .night): return "AutumnRainNightSky"
+        case (.cloudy, .day): return "AutumnCloudSky"
+        default: return nil
+        }
+    }
+}
+
+/// 空・雨や月・ガラスを別々の層に保ち、各画面と共有画像で同じ見え方にする。
+struct NovemberWeatherOrb: View {
+    let orb: DailyOrb
+    let size: CGFloat
+    var animated: Bool = true
+    let enabled: Bool
+
+    var body: some View {
+        let artwork = NovemberSkyBackground.artwork(for: orb, enabled: enabled)
+        OrbView(orb: orb, size: size, animated: animated, backgroundArtwork: artwork)
+            .novemberSkyArtwork(orb, enabled: enabled, size: size)
+            .overlay {
+                if artwork != nil {
+                    Image("AutumnGlass")
+                        .resizable()
+                        .frame(width: size * 1.053, height: size * 1.053)
+                        .opacity(0.75)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 extension View {
     func seasonalClock(_ context: Binding<SeasonalContext>) -> some View {
         modifier(SeasonalClock(context: context))
+    }
+
+    /// 写真風の空は対応する天気・時間帯のみ。未対応の玉やクリスタルは既存描画のまま。
+    func novemberSkyArtwork(_ orb: DailyOrb, enabled: Bool, size: CGFloat) -> some View {
+        let asset: String? = {
+            guard enabled, orb.dateKey.hasPrefix("2026-11-"), orb.season == .autumn,
+                  orb.kind == .clear, !orb.isMilestone else { return nil }
+            switch orb.timeOfDay {
+            case .day: return "AutumnClearSky"
+            case .dusk: return "AutumnDuskSky"
+            case .dawn, .night: return nil
+            }
+        }()
+        return overlay {
+            if let asset {
+                Image(asset)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .opacity(0.85)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                Image("AutumnGlass")
+                    .resizable()
+                    .frame(width: size * 1.053, height: size * 1.053)
+                    .opacity(0.75)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    /// 保存内容や玉の中の天気を変えず、11月の北半球の玉に光だけを添える。
+    func novemberOrbAccent(_ enabled: Bool, size: CGFloat) -> some View {
+        self.overlay {
+            if enabled {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [.white.opacity(0.24), .clear, Color(red: 0.95, green: 0.55, blue: 0.25).opacity(0.12)],
+                            center: UnitPoint(x: 0.28, y: 0.20),
+                            startRadius: 0,
+                            endRadius: size * 0.8
+                        )
+                    )
+                    .overlay {
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.9), Color(red: 1, green: 0.71, blue: 0.37).opacity(0.8), .white.opacity(0.35)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: max(1, size * 0.012)
+                        )
+                    }
+                    .shadow(color: .orange.opacity(0.30), radius: size * 0.07)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "leaf.fill")
+                            .font(.system(size: max(7, size * 0.11)))
+                            .foregroundStyle(Color(red: 0.83, green: 0.36, blue: 0.16))
+                            .rotationEffect(.degrees(-35))
+                            .offset(x: size * 0.04, y: size * 0.03)
+                    }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     /// 開催中の今日の空玉に、その行事の光の輪と小さな印を添える。nil なら何も足さない。
@@ -171,6 +278,29 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+/// 空の縁だけに控えめな葉を重ね、予報と操作を遮らない。
+struct NovemberLeaves: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: reduceMotion)) { timeline in
+            GeometryReader { geometry in
+                let movement = reduceMotion ? 0 : sin(timeline.date.timeIntervalSinceReferenceDate * 0.5) * 5
+                ForEach(0..<3, id: \.self) { index in
+                    Image(systemName: "leaf.fill")
+                        .font(.system(size: [15.0, 11.0, 13.0][index]))
+                        .foregroundStyle(Color(red: 0.85, green: 0.42, blue: 0.22).opacity(0.46))
+                        .rotationEffect(.degrees([-30.0, 35.0, -15.0][index]))
+                        .position(x: index == 1 ? geometry.size.width - 22 : 18 + CGFloat(index) * 9,
+                                  y: 100 + CGFloat(index) * 92 + movement)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }
 

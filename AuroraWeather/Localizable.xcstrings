@@ -1,6 +1,129 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "今日の空を、ひと玉に": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "A little piece of today's sky." } } }
+    },
+    "— 降水確率の情報なし": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "— Rain probability unavailable"
+          }
+        }
+      }
+    },
+    "まだ空玉はありません": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sky orbs yet"
+          }
+        }
+      }
+    },
+    "「自分の空」の天気を取得できた日に、1日1個ずつ残ります。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One orb is saved each day the app fetches weather for My Sky."
+          }
+        }
+      }
+    },
+    "空玉が集まりはじめました": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your sky collection has begun"
+          }
+        }
+      }
+    },
+    "1日1個、天気を取得できた日の空がカレンダーに並んでいきます。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each day you fetch the weather, another sky orb joins your calendar."
+          }
+        }
+      }
+    },
+    "今日の空を集めました": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's sky is saved"
+          }
+        }
+      }
+    },
+    "天気を更新できませんでした": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update the weather"
+          }
+        }
+      }
+    },
+    "保存済みの天気を表示しています": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing saved weather"
+          }
+        }
+      }
+    },
+    "天気データの時刻: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weather data time: %@"
+          }
+        }
+      }
+    },
+    "取得日時: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retrieved: %@"
+          }
+        }
+      }
+    },
+    "天気を取得できませんでした": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load the weather"
+          }
+        }
+      }
+    },
+    "取得中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading…"
+          }
+        }
+      }
+    },
     "次の月": {
       "localizations": {
         "en": {
@@ -141,89 +264,325 @@
         }
       }
     },
+    "時間別予報が不足しています": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not enough hourly forecast data"
+          }
+        }
+      }
+    },
+    "傘指数、情報なし。時間別予報が不足しています": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umbrella index unavailable. Not enough hourly forecast data"
+          }
+        }
+      }
+    },
+    "洗濯指数、情報なし。時間別予報が不足しています": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laundry index unavailable. Not enough hourly forecast data"
+          }
+        }
+      }
+    },
     "傘指数、情報なし": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Umbrella index, no data" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umbrella index, no data"
+          }
+        }
+      }
     },
     "洗濯指数、情報なし": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Laundry index, no data" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laundry index, no data"
+          }
+        }
+      }
     },
     "戻る": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Back" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        }
+      }
     },
     "%lld / 3": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%lld / 3" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld / 3"
+          }
+        }
+      }
     },
     "データの出典と利用条件": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Data Sources and Terms" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data Sources and Terms"
+          }
+        }
+      }
     },
     "天気データ: Open-Meteo": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Weather data: Open-Meteo" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weather data: Open-Meteo"
+          }
+        }
+      }
     },
     "都市情報: Open-Meteo": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "City information: Open-Meteo" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "City information: Open-Meteo"
+          }
+        }
+      }
     },
     "地点データ: GeoNames": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Location data: GeoNames" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location data: GeoNames"
+          }
+        }
+      }
     },
     "ライセンス: CC BY 4.0": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "License: CC BY 4.0" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "License: CC BY 4.0"
+          }
+        }
+      }
     },
     "Open-Meteoの利用条件": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Open-Meteo Terms of Use" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-Meteo Terms of Use"
+          }
+        }
+      }
     },
     "雨雲レーダー: 気象庁": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Rain radar: Japan Meteorological Agency" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rain radar: Japan Meteorological Agency"
+          }
+        }
+      }
     },
     "気象庁の利用規約": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "JMA Terms of Use" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JMA Terms of Use"
+          }
+        }
+      }
     },
     "天気と地点データ": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Weather and Location Data" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weather and Location Data"
+          }
+        }
+      }
     },
     "雨雲レーダー（日本周辺）": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Rain Radar (Japan and Surrounding Areas)" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rain Radar (Japan and Surrounding Areas)"
+          }
+        }
+      }
     },
     "アプリ内での加工": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "How the App Uses the Data" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How the App Uses the Data"
+          }
+        }
+      }
     },
     "空玉では提供データを単位換算し、グラフ・各種指標・空玉として表示しています。提供元による推奨を示すものではありません。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Soradama converts the supplied data into your chosen units and displays it as charts, indices, and sky orbs. This does not imply endorsement by the data providers." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soradama converts the supplied data into your chosen units and displays it as charts, indices, and sky orbs. This does not imply endorsement by the data providers."
+          }
+        }
+      }
+    },
+    "表示のため、空玉が一部の画像を分割・加工しています。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For display, Soradama splits and processes some of the images."
+          }
+        }
+      }
     },
     "気象庁の高解像度降水ナウキャストを地図に重ねて表示しています。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "The Japan Meteorological Agency's High-resolution Precipitation Nowcasts are displayed as an overlay on the map." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Japan Meteorological Agency's High-resolution Precipitation Nowcasts are displayed as an overlay on the map."
+          }
+        }
+      }
     },
     "空玉はいつ残る？": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "When are orbs saved?" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When are orbs saved?"
+          }
+        }
+      }
     },
     "アプリで自分の空の天気を取得できたとき、自動で記録されます。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "An orb is saved automatically when the app successfully fetches weather for My Sky." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An orb is saved automatically when the app successfully fetches weather for My Sky."
+          }
+        }
+      }
     },
     "「自分の空」に設定した地点が対象です。別の都市を見るだけでは、記録する地点は変わりません。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Orbs use the location set as My Sky. Viewing another city does not change the location used for your orbs." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orbs use the location set as My Sky. Viewing another city does not change the location used for your orbs."
+          }
+        }
+      }
     },
     "端末の日付で1日1個。同じ日に天気を取り直すと、その日の空玉が更新されます。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "One orb is kept per day, using your device's date. Fetching weather again on the same day updates that day's orb." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One orb is kept per day, using your device's date. Fetching weather again on the same day updates that day's orb."
+          }
+        }
+      }
     },
     "通信に失敗したときや、保存済みの天気を表示するだけでは、新しい空玉は記録されません。自分の空の天気画面を下に引くと、もう一度取得できます。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "A failed request or viewing cached weather does not create a new orb. Pull down on the My Sky weather screen to fetch weather again." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A failed request or viewing cached weather does not create a new orb. Pull down on the My Sky weather screen to fetch weather again."
+          }
+        }
+      }
     },
     "カレンダーの玉をタップすると、その日の空を確認できます。玉がある月は「この月をふりかえる」からまとめを見られます。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Tap an orb in the calendar to revisit that day's sky. For months with orbs, tap “Look back on this month” to see a summary." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap an orb in the calendar to revisit that day's sky. For months with orbs, tap “Look back on this month” to see a summary."
+          }
+        }
+      }
     },
     "天気に戻る": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Back to weather" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to weather"
+          }
+        }
+      }
     },
     "コレクションを閉じて天気画面に戻ります": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Closes the collection and returns to the weather screen" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closes the collection and returns to the weather screen"
+          }
+        }
+      }
     },
     "検索中…": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Searching…" } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching…"
+          }
+        }
+      }
     },
     "都市を検索できませんでした。通信状態を確認して、もう一度お試しください。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Couldn't search for cities. Check your connection and try again." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't search for cities. Check your connection and try again."
+          }
+        }
+      }
     },
     "「%@」は見つかりませんでした。別の表記や近くの都市名でお試しください。": {
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "No results for “%@”. Try another spelling or a nearby city." } } }
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No results for “%@”. Try another spelling or a nearby city."
+          }
+        }
+      }
     },
     " ": {
       "localizations": {
@@ -361,6 +720,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@, %@, now %@, high %@, low %@"
+          }
+        }
+      }
+    },
+    "%@、降水確率は情報なし": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, chance of rain unavailable"
           }
         }
       }
@@ -1055,12 +1424,42 @@
         }
       }
     },
+    "すっきり晴れた空です": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sky is mostly clear"
+          }
+        }
+      }
+    },
+    "このあと雨や雪が降るかも": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rain or snow may be on the way"
+          }
+        }
+      }
+    },
     "このあと空が崩れそうです": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The sky looks like it will turn"
+            "value": "Rain could be on the way"
+          }
+        }
+      }
+    },
+    "お出かけ前に天気を確認": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the forecast before heading out"
           }
         }
       }
@@ -1583,6 +1982,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't build the request."
+          }
+        }
+      }
+    },
+    "雨雲の一部を表示できない場合があります": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some rain clouds may not be shown"
           }
         }
       }
@@ -2147,6 +2556,16 @@
         }
       }
     },
+    "小雨の空をひと玉に": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A little drizzle in today's orb"
+          }
+        }
+      }
+    },
     "傘は軽めで大丈夫そう": {
       "localizations": {
         "en": {
@@ -2324,6 +2743,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Shosho (heat subsides)"
+          }
+        }
+      }
+    },
+    "出典: 気象庁": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: Japan Meteorological Agency"
           }
         }
       }
@@ -3169,6 +3598,26 @@
         }
       }
     },
+    "表示できる日別予報がありません": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No daily forecast available"
+          }
+        }
+      }
+    },
+    "表示できる時間別予報がありません": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hourly forecast available"
+          }
+        }
+      }
+    },
     "晴れ": {
       "localizations": {
         "en": {
@@ -3185,6 +3634,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Clear days"
+          }
+        }
+      }
+    },
+    "晴れと雲が入りまじる空": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunshine and clouds share the sky"
           }
         }
       }
@@ -3541,12 +4000,42 @@
         }
       }
     },
+    "空の変化に気をつけて": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep an eye on the sky"
+          }
+        }
+      }
+    },
+    "溶けそうなくらい暑いです": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It's hot enough to melt"
+          }
+        }
+      }
+    },
     "溶けそうなくらい晴れています": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Sunny enough to melt"
+          }
+        }
+      }
+    },
+    "澄んだ空が広がっています": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A clear sky stretches overhead"
           }
         }
       }
@@ -4641,6 +5130,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "High pressure, settled weather"
+          }
+        }
+      }
+    },
+    "今日の最高・最低気温は情報なし": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's high and low temperatures are unavailable"
+          }
+        }
+      }
+    },
+    "%@、%@、現在%@、今日の最高・最低気温は情報なし": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, %2$@, currently %3$@. Today's high and low temperatures are unavailable"
           }
         }
       }

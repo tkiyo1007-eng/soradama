@@ -4,6 +4,7 @@ import SwiftUI
 /// Apple 純正「天気」アプリの均一な白フチ磨りガラスとは異なり、
 /// 空色〜藍色のグラデーション縁取りと差し色のシャドウで独自のトーンを出す。
 struct GlassCard<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// String ではなく LocalizedStringKey で受ける。
     /// String だと呼び出し側のリテラルが翻訳対象として拾われず、
     /// 英語版でもカード見出しだけ日本語のまま残ってしまう。
@@ -18,7 +19,7 @@ struct GlassCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             if let title {
                 HStack(spacing: 6) {
-                    if let systemImage {
+                    if let systemImage, !dynamicTypeSize.isAccessibilitySize {
                         Image(systemName: systemImage)
                             .font(.footnote.weight(.semibold))
                             // 記号名(chart.xyaxis.line など)を VoiceOver に読ませない。見出しの文字で足りる
@@ -26,9 +27,9 @@ struct GlassCard<Content: View>: View {
                     }
                     Text(title)
                         .font(.footnote.weight(.semibold))
-                        .kerning(1.5)
+                        .kerning(dynamicTypeSize.isAccessibilitySize ? 0 : 1.5)
                 }
-                .foregroundStyle(accentTop.opacity(0.85))
+                .foregroundStyle(Color(red: 0.70, green: 0.87, blue: 1.0))
             }
             content
         }

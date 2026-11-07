@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import UIKit
+import MapKit
 @testable import AuroraWeather
 
 /// 雨雲レーダー(気象庁ナウキャスト)まわり。
@@ -8,6 +10,145 @@ import Foundation
 /// 特にズームレベルの扱いは、間違えても「200 が返るが中身は透明」という
 /// 静かな壊れ方をするため、画面を見ても気づけない。
 struct RadarTests {
+
+    @Test("途中で切れた画像や破損したPNGは雨雲として扱わない")
+    func rejectsIncompleteAndCorruptPNG() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16), format: format).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let png = try #require(image.pngData())
+        let broken = png.dropLast(12)
+        var corrupt = png
+        corrupt[corrupt.startIndex + 20] ^= 1
+        for zoom in [8, 9] {
+            let path = MKTileOverlayPath(x: 452, y: 198, z: zoom, contentScaleFactor: 1)
+            #expect(JMANowcastTileOverlay.processLoadedTile(data: png, error: nil, path: path).error == nil)
+            for invalid in [Data(broken), Data(png.prefix(png.count / 2)), corrupt] {
+                let result = JMANowcastTileOverlay.processLoadedTile(data: invalid, error: nil, path: path)
+                #expect(result.data == nil && result.error != nil)
+            }
+        }
+    }
+
+    @Test("失敗タイルだけを追跡し同じタイルの回復後に警告を消す")
+    func tileFailuresRecoverIndividually() {
+        let a = RadarTileKey(MKTileOverlayPath(x: 452, y: 198, z: 9, contentScaleFactor: 1))
+        let b = RadarTileKey(MKTileOverlayPath(x: 453, y: 198, z: 9, contentScaleFactor: 1))
+        let highScale = RadarTileKey(MKTileOverlayPath(x: 452, y: 198, z: 9, contentScaleFactor: 2))
+        let generation = UUID()
+        var failures = RadarTileFailures()
+        failures.begin(frameID: "frame-A", generation: generation)
+        failures.record(frameID: "frame-A", generation: generation, key: a, failed: true)
+        failures.record(frameID: "frame-A", generation: generation, key: b, failed: true)
+        failures.record(frameID: "frame-A", generation: generation, key: highScale, failed: false)
+        failures.record(frameID: "frame-A", generation: generation, key: a, failed: false)
+        #expect(failures.hasFailures(for: "frame-A"))
+        #expect(failures.failedKeys == [b])
+        #expect(!failures.needsRecord(frameID: "frame-A", generation: generation, key: a, failed: false))
+        failures.record(frameID: "frame-A", generation: generation, key: b, failed: false)
+        #expect(!failures.hasFailures(for: "frame-A"))
+    }
+
+    @Test("画面を切り替えた後の古いフレームと旧オーバーレイを無視する")
+    func staleFrameAndGenerationDoNotChangeFailures() {
+        let key = RadarTileKey(MKTileOverlayPath(x: 452, y: 198, z: 9, contentScaleFactor: 1))
+        let old = UUID(), current = UUID()
+        var failures = RadarTileFailures()
+        failures.begin(frameID: "A", generation: old)
+        failures.record(frameID: "A", generation: old, key: key, failed: true)
+        failures.begin(frameID: "B", generation: current)
+        failures.record(frameID: "A", generation: old, key: key, failed: true)
+        failures.record(frameID: "B", generation: old, key: key, failed: true)
+        #expect(!failures.hasFailures(for: "B"))
+        failures.record(frameID: "B", generation: current, key: key, failed: true)
+        failures.record(frameID: "B", generation: old, key: key, failed: false)
+        #expect(failures.hasFailures(for: "B"))
+        let reopened = UUID()
+        failures.begin(frameID: "A", generation: reopened)
+        #expect(failures.hasFailures(for: "A"), "再表示時も未確認の失敗を消さない")
+        failures.record(frameID: "A", generation: old, key: key, failed: false)
+        #expect(failures.hasFailures(for: "A"), "古いオーバーレイの成功では消さない")
+        failures.record(frameID: "A", generation: reopened, key: key, failed: false)
+        #expect(!failures.hasFailures(for: "A"))
+    }
+
+    @Test("同じタイルで古い要求が後から完了しても採用しない")
+    func lateAttemptsCannotOverrideLatest() {
+        let a = RadarTileKey(MKTileOverlayPath(x: 452, y: 198, z: 9, contentScaleFactor: 1))
+        let b = RadarTileKey(MKTileOverlayPath(x: 453, y: 198, z: 9, contentScaleFactor: 1))
+        let tracker = RadarTileAttempts()
+        let old = tracker.begin(a), other = tracker.begin(b), newer = tracker.begin(a)
+        #expect(!tracker.finish(a, id: old))
+        #expect(tracker.finish(b, id: other))
+        #expect(tracker.finish(a, id: newer))
+        #expect(!tracker.finish(a, id: old))
+    }
+
+    @Test("取得失敗と偶数ズームを維持し奇数ズームのみ切り出す")
+    func loadedTileResultsPreserveErrorsAndEvenData() throws {
+        let even = MKTileOverlayPath(x: 4, y: 6, z: 8, contentScaleFactor: 2)
+        let odd = MKTileOverlayPath(x: 9, y: 13, z: 9, contentScaleFactor: 2)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let transparent = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4), format: format).image { _ in }
+        let original = try #require(transparent.pngData())
+        let evenResult = JMANowcastTileOverlay.processLoadedTile(data: original, error: nil, path: even)
+        #expect(evenResult.data == original && evenResult.error == nil)
+        let networkError = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        let failed = JMANowcastTileOverlay.processLoadedTile(data: nil, error: networkError, path: odd)
+        #expect(failed.data == nil && (failed.error as NSError?) === networkError)
+        let noData = JMANowcastTileOverlay.processLoadedTile(data: nil, error: nil, path: odd)
+        #expect(noData.data == nil && noData.error == nil)
+        let invalid = Data([1, 2, 3])
+        let corrupt = JMANowcastTileOverlay.processLoadedTile(data: invalid, error: nil, path: odd)
+        #expect(corrupt.data == nil && (corrupt.error as NSError?)?.domain == "Soradama.RadarTile")
+        let corruptEven = JMANowcastTileOverlay.processLoadedTile(data: invalid, error: nil, path: even)
+        #expect(corruptEven.data == nil && (corruptEven.error as NSError?)?.domain == "Soradama.RadarTile")
+
+        let overlay = JMANowcastTileOverlay(frame: RadarFrame(baseTime: "20261107000000", validTime: "20261107000500", isForecast: false))
+        #expect(overlay.url(forTilePath: even).path.hasSuffix("/8/4/6.png"))
+        #expect(overlay.url(forTilePath: odd).path.hasSuffix("/8/4/6.png"))
+    }
+
+    @Test("親タイルの4つの子区画はそれぞれ正しい位置と透明度を保つ")
+    func childTilesPreserveQuadrants() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let parent = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4), format: format).image { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+            UIColor.green.setFill(); ctx.fill(CGRect(x: 2, y: 0, width: 2, height: 2))
+            UIColor.blue.setFill(); ctx.fill(CGRect(x: 0, y: 2, width: 2, height: 2))
+            // 右下は透明のまま。
+        }
+        let data = try #require(parent.pngData())
+        for (x, y, expected) in [(0, 0, [255, 0, 0, 255]), (1, 0, [0, 255, 0, 255]),
+                                  (0, 1, [0, 0, 255, 255]), (1, 1, [0, 0, 0, 0])] {
+            let path = MKTileOverlayPath(x: 8 + x, y: 12 + y, z: 9, contentScaleFactor: 2)
+            let processed = JMANowcastTileOverlay.processLoadedTile(data: data, error: nil, path: path)
+            #expect(processed.error == nil)
+            let child = try #require(processed.data)
+            let image = try #require(UIImage(data: child)?.cgImage)
+            #expect(image.width == 2 && image.height == 2)
+            var pixels = [UInt8](repeating: 0, count: 2 * 2 * 4)
+            let rendered = pixels.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 2, height: 2,
+                    bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+                else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+                return true
+            }
+            #expect(rendered)
+            #expect(Array(pixels.prefix(4)).map(Int.init) == expected)
+        }
+        #expect(JMANowcastTileOverlay.childTile(from: Data(), x: 0, y: 0) == nil)
+        #expect(JMANowcastTileOverlay.childTile(from: data, x: -1, y: 0) == nil)
+    }
 
     // MARK: - 提供範囲
 
@@ -31,10 +172,9 @@ struct RadarTests {
 
     // MARK: - 時刻の解釈
 
-    /// 気象庁の時刻文字列はタイムゾーン表記を持たない JST。
-    /// UTC として読むと9時間ずれ、コマの時刻表示が全部おかしくなる。
-    @Test("時刻文字列はJSTとして読む")
-    func timeStringIsParsedAsJST() throws {
+    /// 配信文字列をUTCとして解釈し、画面側で地点の時刻に変換する。
+    @Test("UTCの配信時刻は東京では翌日の午前5時55分になる")
+    func timeStringIsParsedAsUTC() throws {
         let date = try #require(RadarService.parse("20260810205500"))
 
         var calendar = Calendar(identifier: .gregorian)
@@ -43,8 +183,8 @@ struct RadarTests {
 
         #expect(parts.year == 2026)
         #expect(parts.month == 8)
-        #expect(parts.day == 10)
-        #expect(parts.hour == 20)
+        #expect(parts.day == 11)
+        #expect(parts.hour == 5)
         #expect(parts.minute == 55)
     }
 
@@ -52,6 +192,11 @@ struct RadarTests {
     func invalidTimeStringIsNil() {
         #expect(RadarService.parse("") == nil)
         #expect(RadarService.parse("2026-08-10") == nil)
+        #expect(RadarService.parse("20260230000000") == nil)
+        #expect(RadarService.parse("20261301000000") == nil)
+        #expect(RadarService.parse("20261107256000") == nil)
+        #expect(RadarService.parse("٢٠٢٦١١٠٧٠٠٤٥٠٠") == nil)
+        #expect(RadarService.parse("20240229001500") != nil)
     }
 
     // MARK: - フレーム

@@ -4,10 +4,13 @@ import SwiftUI
 /// 記録がない初回だけ展開し、普段のカレンダー閲覧を妨げない。
 struct OrbRecordingGuide: View {
     @State private var isExpanded: Bool
+    let presentation: OrbRecordingGuidePresentation
     let returnToWeather: () -> Void
 
-    init(initiallyExpanded: Bool, returnToWeather: @escaping () -> Void) {
-        _isExpanded = State(initialValue: initiallyExpanded)
+    init(orbCount: Int, returnToWeather: @escaping () -> Void) {
+        let presentation = OrbRecordingGuidePresentation(orbCount: orbCount)
+        self.presentation = presentation
+        _isExpanded = State(initialValue: presentation.initiallyExpanded)
         self.returnToWeather = returnToWeather
     }
 
@@ -34,9 +37,9 @@ struct OrbRecordingGuide: View {
             .padding(.top, 10)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("空玉はいつ残る？")
+                Text(presentation.title)
                     .font(.subheadline.weight(.semibold))
-                Text("アプリで自分の空の天気を取得できたとき、自動で記録されます。")
+                Text(presentation.summary)
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.85))
             }

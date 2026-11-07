@@ -10,9 +10,9 @@ import Foundation
 /// - 実況(N1): 5分刻みで過去3時間ぶん
 /// - 予測(N2): 5分刻みで60分先まで
 struct RadarFrame: Identifiable, Equatable {
-    /// 解析の基準時刻 (yyyyMMddHHmmss・JST)
+    /// 解析の基準時刻 (yyyyMMddHHmmss・UTC)
     let baseTime: String
-    /// このコマが表している時刻 (yyyyMMddHHmmss・JST)
+    /// このコマが表している時刻 (yyyyMMddHHmmss・UTC)
     let validTime: String
     let isForecast: Bool
 
@@ -35,7 +35,7 @@ struct RadarService {
 
     /// 実況と予測をまとめて取得し、古い順に並べて返す。
     ///
-    /// どちらの JSON も「新しい順」で返ってくる点に注意。
+    /// 一覧の順序に依存せず、時刻順にそろえてから間引く。
     /// また5分刻みのままだと実況だけで36コマになりアニメーションが冗長なので、
     /// 10分刻みへ間引いている。
     func fetchFrames() async throws -> [RadarFrame] {
@@ -44,20 +44,24 @@ struct RadarService {
         let (past, forecast) = try await (pastTask, forecastTask)
 
         // 実況: 直近1時間ぶんを10分刻みで
-        let recentPast = Array(past.prefix(12))
+        let recentPast = Array(past.sorted { $0.validtime > $1.validtime }.prefix(12))
             .enumerated()
             .filter { $0.offset % 2 == 0 }
             .map { RadarFrame(baseTime: $0.element.basetime, validTime: $0.element.validtime, isForecast: false) }
             .reversed()
 
         // 予測: 60分先までを10分刻みで
-        let nowcast = Array(forecast)
+        let nowcast = forecast.sorted { $0.validtime > $1.validtime }
             .enumerated()
             .filter { $0.offset % 2 == 0 }
             .map { RadarFrame(baseTime: $0.element.basetime, validTime: $0.element.validtime, isForecast: true) }
             .reversed()
 
-        return Array(recentPast) + Array(nowcast)
+        return (Array(recentPast) + Array(nowcast)).sorted { a, b in
+            if a.validTime != b.validTime { return a.validTime < b.validTime }
+            if a.isForecast != b.isForecast { return !a.isForecast }
+            return a.baseTime < b.baseTime
+        }
     }
 
     private func load(kind: String) async throws -> [TargetTime] {
@@ -68,16 +72,21 @@ struct RadarService {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
-        return try JSONDecoder().decode([TargetTime].self, from: data)
+        let times = try JSONDecoder().decode([TargetTime].self, from: data)
+        // 壊れた時刻を昔のコマや不正なタイルURLとして扱わない。
+        guard times.allSatisfy({ Self.parse($0.basetime) != nil && Self.parse($0.validtime) != nil }) else {
+            throw URLError(.cannotParseResponse)
+        }
+        return times
     }
 
     // MARK: - 時刻の変換
 
-    /// 気象庁の時刻文字列は JST の yyyyMMddHHmmss。
+    /// 気象庁の時刻文字列は UTC の yyyyMMddHHmmss。
     private static let timeParser: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMddHHmmss"
-        formatter.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         return formatter
     }()
@@ -86,7 +95,8 @@ struct RadarService {
     /// 2000年1月1日を返してくる。気象庁側の形式が変わったときに
     /// 「2000年のコマ」が静かに並ぶことになるので、先に桁と文字種を確かめる。
     static func parse(_ string: String) -> Date? {
-        guard string.count == 14, string.allSatisfy(\.isNumber) else { return nil }
-        return timeParser.date(from: string)
+        guard string.utf8.count == 14, string.utf8.allSatisfy({ (48...57).contains($0) }),
+              let date = timeParser.date(from: string), timeParser.string(from: date) == string else { return nil }
+        return date
     }
 }

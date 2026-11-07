@@ -12,6 +12,76 @@ import Foundation
 /// エラーにはならず、ただ数値が出なくなるだけという気づきにくい壊れ方をする。
 struct WeatherServiceTests {
 
+    @Test("日別予報の日時は提供元の現地日付と夏時間切替前後で一致する")
+    func dailyDatesFollowProviderAcrossDaylightSaving() throws {
+        let cases: [(String, Int, [Int], [String])] = [
+            ("Australia/Sydney", 39600, [1790773200,1790859600,1790946000,1791032400,1791118800,1791205200,1791291600,1791378000],
+             ["2026-10-01","2026-10-02","2026-10-03","2026-10-04","2026-10-05","2026-10-06","2026-10-07","2026-10-08"]),
+            ("America/New_York", -18000, [1793336400,1793422800,1793509200,1793595600,1793682000,1793768400],
+             ["2026-10-30","2026-10-31","2026-11-01","2026-11-02","2026-11-03","2026-11-04"])
+        ]
+        for (zone, offset, times, expected) in cases {
+            let count = times.count
+            let json = """
+            {"latitude":0,"longitude":0,"timezone":"\(zone)","utc_offset_seconds":\(offset),
+             "current":{"time":\(times[0]),"temperature_2m":20,"relative_humidity_2m":50,"apparent_temperature":20,"is_day":1,"precipitation":0,"weather_code":0,"wind_speed_10m":3,"wind_direction_10m":0,"pressure_msl":1013},
+             "hourly":{"time":[],"temperature_2m":[],"weather_code":[]},
+             "daily":{"time":\(times),"weather_code":\(Array(repeating: 0, count: count)),"temperature_2m_max":\(Array(repeating: 25, count: count)),"temperature_2m_min":\(Array(repeating: 15, count: count)),"sunrise":[],"sunset":[]}}
+            """
+            let response = try JSONDecoder().decode(ForecastResponse.self, from: Data(json.utf8))
+            #expect(response.utcOffsetSeconds == offset)
+            let merged = WeatherService.merge(primary: response, supplement: Self.supplement(times: [Double(times[0])], precipitation: [nil]))
+            #expect(merged.utcOffsetSeconds == offset)
+            let bundle = WeatherService.bundle(from: merged)
+            let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = try #require(TimeZone(identifier: zone)); formatter.dateFormat = "yyyy-MM-dd"
+            #expect(bundle.days.map { formatter.string(from: $0.date) } == expected, "\(zone)")
+            let today = try #require(formatter.date(from: expected[0]))
+            #expect(bundle.dayForecast(for: today)?.id == 0)
+            #expect(bundle.upcomingDays(from: today).count == count)
+        }
+    }
+
+    @Test("日別の時差情報が無い場合と通常日は従来の日時を保つ")
+    func dailyDatePreservesLegacyAndOrdinaryTimes() {
+        let timestamp = 1791118800.0
+        let original = Date(timeIntervalSince1970: timestamp)
+        #expect(WeatherService.dailyDate(timestamp, timezone: "Australia/Sydney", utcOffsetSeconds: nil) == original)
+        #expect(WeatherService.dailyDate(timestamp, timezone: "unknown/zone", utcOffsetSeconds: 39600) == original)
+        #expect(WeatherService.dailyDate(timestamp, timezone: "Australia/Sydney", utcOffsetSeconds: 999999) == original)
+        let normal = 1791205200.0
+        #expect(WeatherService.dailyDate(normal, timezone: "Australia/Sydney", utcOffsetSeconds: 39600) == Date(timeIntervalSince1970: normal))
+    }
+
+    @Test("30分を過ぎても現在の時間を保持し、従来の未来側25件を削らない")
+    func currentHourAndFutureRange() throws {
+        for zone in ["Asia/Tokyo", "Asia/Kathmandu", "America/New_York"] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: zone))
+            let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 10)))
+            let times = (-1...25).map { start.addingTimeInterval(Double($0) * 3600).timeIntervalSince1970 }
+            let temperatures = times.map { _ in 20 }
+            let codes = times.map { _ in 0 }
+            let probabilities = times.map { _ in 10 }
+            for minute in [0, 29, 30, 31, 59] {
+                let now = start.addingTimeInterval(Double(minute) * 60)
+                let json = """
+                {"latitude":0,"longitude":0,"timezone":"\(zone)",
+                 "current":{"time":\(now.timeIntervalSince1970),"temperature_2m":20,"relative_humidity_2m":50,"apparent_temperature":20,"is_day":1,"precipitation":0,"weather_code":0,"wind_speed_10m":3,"wind_direction_10m":0,"pressure_msl":1013},
+                 "hourly":{"time":\(times),"temperature_2m":\(temperatures),"weather_code":\(codes),"precipitation_probability":\(probabilities)},
+                 "daily":{"time":[\(start.timeIntervalSince1970)],"weather_code":[0],"temperature_2m_max":[25],"temperature_2m_min":[15],"sunrise":[\(start.timeIntervalSince1970)],"sunset":[\(start.addingTimeInterval(43200).timeIntervalSince1970)]}}
+                """
+                let response = try JSONDecoder().decode(ForecastResponse.self, from: Data(json.utf8))
+                let bundle = WeatherService.bundle(from: response)
+                let expected = Array(times.filter { $0 >= now.timeIntervalSince1970 - 1800 }.prefix(25))
+                let actual = bundle.upcomingHours(from: now).map { $0.date.timeIntervalSince1970 }
+                #expect(actual == expected, "従来の30分基準の予報を増減しない")
+                #expect(bundle.hours.contains { $0.date == start }, "現在の時間は別途保持する")
+                #expect(bundle.hours.count == (minute <= 30 ? 25 : 26))
+            }
+        }
+    }
+
     // MARK: - 補完(merge)
 
     /// 時刻が完全に一致する、いちばん素直なケース。
@@ -121,33 +191,116 @@ struct WeatherServiceTests {
         #expect(bundle.uvIndex == 0)
     }
 
+    @Test("現在時刻から離れた毎時値をUVと視程に使わない")
+    func distantHourlyValuesStayMissing() {
+        for current in [ -801.0, 2_801.0, 12_000.0 ] {
+            let bundle = WeatherService.bundle(from: Self.forecast(
+                currentUV: nil, hourlyUV: [4.5], currentTime: current,
+                hourlyTimes: [1_000], hourlyVisibility: [15_000]
+            ))
+            #expect(bundle.uvIndex == nil, "current=\(current)")
+            #expect(bundle.visibility == nil, "current=\(current)")
+        }
+    }
+
+    @Test("近い毎時値とcurrentのUVは保持する")
+    func nearbyHourlyAndCurrentValuesRemainAvailable() {
+        for current in [ -800.0, 1_000.0, 2_800.0 ] {
+            let bundle = WeatherService.bundle(from: Self.forecast(
+                currentUV: nil, hourlyUV: [0], currentTime: current,
+                hourlyTimes: [1_000], hourlyVisibility: [15_000]
+            ))
+            #expect(bundle.uvIndex == 0, "current=\(current)")
+            #expect(bundle.visibility == 15_000, "current=\(current)")
+        }
+        let current = WeatherService.bundle(from: Self.forecast(
+            currentUV: 7, hourlyUV: [4.5], currentTime: 12_000,
+            hourlyTimes: [1_000], hourlyVisibility: [15_000]
+        ))
+        #expect(current.uvIndex == 7)
+        #expect(current.visibility == nil)
+    }
+
+    @Test("同じ日の出・日の入りは時刻として表示せず、保存形式は維持する")
+    func identicalSunEventsAreNotPresentedAsTimes() throws {
+        let response = Self.forecast(currentUV: nil, hourlyUV: nil, sunriseTime: 1_000, sunsetTime: 1_000)
+        let bundle = WeatherService.bundle(from: response)
+        #expect(!bundle.hasDistinctSunEvents)
+        #expect(bundle.displaySunrise == nil)
+        #expect(bundle.displaySunset == nil)
+        let data = try JSONEncoder().encode(bundle)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["sunrise"] != nil && json["sunset"] != nil)
+        let decoded = try JSONDecoder().decode(WeatherBundle.self, from: data)
+        #expect(decoded.sunrise == bundle.sunrise && decoded.sunset == bundle.sunset)
+        #expect(decoded.displaySunrise == nil && decoded.displaySunset == nil)
+    }
+
+    @Test("異なる日の出・日の入りはそのまま表示する")
+    func distinctSunEventsRemainAvailable() {
+        let bundle = WeatherService.bundle(from: Self.forecast(currentUV: nil, hourlyUV: nil))
+        #expect(bundle.hasDistinctSunEvents)
+        #expect(bundle.displaySunrise == bundle.sunrise)
+        #expect(bundle.displaySunset == bundle.sunset)
+    }
+
+    @Test("日の出と日の入りが同時刻のとき、その時刻だけ昼と判定しない")
+    func coincidentSunEventsDoNotInventDaylight() {
+        let response = Self.forecast(currentUV: nil, hourlyUV: nil, sunriseTime: 1_000, sunsetTime: 1_000)
+        let bundle = WeatherService.bundle(from: response)
+        #expect(bundle.hours.first?.isDay == false)
+    }
+
+    @Test("日の出か日の入りの欠測を現在時刻として表示しない")
+    func partialSunEventsStayUnavailableAfterCoding() throws {
+        for (missingRise, missingSet) in [(true, false), (false, true), (true, true)] {
+            let response = Self.forecast(currentUV: nil, hourlyUV: nil, currentTime: 2_000,
+                                         missingSunrise: missingRise, missingSunset: missingSet)
+            let bundle = WeatherService.bundle(from: response)
+            #expect(bundle.displaySunrise == nil && bundle.displaySunset == nil)
+            let saved = try JSONEncoder().encode(bundle)
+            let restored = try JSONDecoder().decode(WeatherBundle.self, from: saved)
+            #expect(restored.displaySunrise == nil && restored.displaySunset == nil)
+        }
+    }
+
     // MARK: - 補助
 
     /// UV の有無を切り替えられる版。current と毎時の uv_index を別々に指定する。
-    private static func forecast(currentUV: Double?, hourlyUV: [Double?]?) -> ForecastResponse {
-        let times: [Double] = [1_000, 4_600, 8_200]
+    private static func forecast(currentUV: Double?, hourlyUV: [Double?]?, currentTime: Double = 1_000,
+                                 hourlyTimes: [Double] = [1_000, 4_600, 8_200],
+                                 hourlyVisibility: [Double?]? = nil,
+                                 sunriseTime: Double? = nil, sunsetTime: Double? = nil,
+                                 missingSunrise: Bool = false, missingSunset: Bool = false) -> ForecastResponse {
+        let times = hourlyTimes
+        let sunriseArray: [Double] = missingSunrise ? [] : [sunriseTime ?? times[0]]
+        let sunsetArray: [Double] = missingSunset ? [] : [sunsetTime ?? (times[0] + 43_200)]
         let currentPart = currentUV.map { ", \"uv_index\": \($0)" } ?? ""
         let hourlyPart = hourlyUV.map { values -> String in
             let parts = values.map { $0.map { String($0) } ?? "null" }.joined(separator: ",")
             return ", \"uv_index\": [\(parts)]"
         } ?? ""
+        let visibilityPart = hourlyVisibility.map { values -> String in
+            let parts = values.map { $0.map { String($0) } ?? "null" }.joined(separator: ",")
+            return ", \"visibility\": [\(parts)]"
+        } ?? ""
         let json = """
         {
           "latitude": 35.68, "longitude": 139.76, "timezone": "Asia/Tokyo",
           "current": {
-            "time": \(times[0]), "temperature_2m": 20, "relative_humidity_2m": 50,
+            "time": \(currentTime), "temperature_2m": 20, "relative_humidity_2m": 50,
             "apparent_temperature": 20, "is_day": 1, "precipitation": 0, "weather_code": 0,
             "wind_speed_10m": 3, "wind_direction_10m": 180, "pressure_msl": 1013\(currentPart)
           },
           "hourly": {
             "time": \(times),
             "temperature_2m": \(times.map { _ in 20.0 }),
-            "weather_code": \(times.map { _ in 0 })\(hourlyPart)
+            "weather_code": \(times.map { _ in 0 })\(hourlyPart)\(visibilityPart)
           },
           "daily": {
             "time": [\(times[0])],
             "weather_code": [0], "temperature_2m_max": [25], "temperature_2m_min": [15],
-            "sunrise": [\(times[0])], "sunset": [\(times[0] + 43_200)]
+            "sunrise": \(sunriseArray), "sunset": \(sunsetArray)
           }
         }
         """

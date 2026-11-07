@@ -85,4 +85,21 @@ struct CitySearchTests {
         #expect(try GeocodingService.decode(Data("{}".utf8), response: ok).isEmpty)
         #expect(throws: (any Error).self) { try GeocodingService.decode(Data("invalid".utf8), response: ok) }
     }
+
+    @Test func invalidCoordinatesAreReportedAsFailure() throws {
+        let url = try #require(URL(string: "https://example.invalid/search"))
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        for (latitude, longitude) in [(91, 0), (-91, 0), (0, 181), (0, -181)] {
+            let json = """
+            {"results":[{"id":1,"name":"Synthetic","latitude":\(latitude),"longitude":\(longitude)}]}
+            """
+            #expect(throws: URLError.self) { try GeocodingService.decode(Data(json.utf8), response: response) }
+        }
+        for (latitude, longitude) in [(-90, -180), (90, 180), (0, 0)] {
+            let json = """
+            {"results":[{"id":1,"name":"Synthetic","latitude":\(latitude),"longitude":\(longitude)}]}
+            """
+            #expect(try GeocodingService.decode(Data(json.utf8), response: response).count == 1)
+        }
+    }
 }

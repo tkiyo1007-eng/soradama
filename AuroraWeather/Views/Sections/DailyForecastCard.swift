@@ -18,28 +18,43 @@ struct DailyForecastCard: View {
 
     var body: some View {
         GlassCard(title: "10日間予報", systemImage: "calendar") {
-            VStack(spacing: 0) {
-                ForEach(Array(displayedDays.enumerated()), id: \.element.id) { index, day in
-                    DailyRow(
-                        day: day,
-                        isToday: isToday(day),
-                        weekMin: weekMin,
-                        weekMax: weekMax,
-                        currentTemperature: isToday(day) ? weather.temperature : nil,
-                        timeZone: weather.timeZone,
-                        degrees: degrees
-                    )
-                    if index < displayedDays.count - 1 {
-                        Divider()
-                            .overlay(Color.white.opacity(0.12))
+            if displayedDays.isEmpty {
+                Text("表示できる日別予報がありません")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(displayedDays.enumerated()), id: \.element.id) { index, day in
+                        DailyRow(
+                            day: day,
+                            isToday: isToday(day),
+                            weekMin: weekMin,
+                            weekMax: weekMax,
+                            currentTemperature: isToday(day) ? weather.temperature : nil,
+                            timeZone: weather.timeZone,
+                            degrees: degrees
+                        )
+                        if index < displayedDays.count - 1 {
+                            Divider()
+                                .overlay(Color.white.opacity(0.12))
+                        }
                     }
                 }
+            }
+            if displayedDays.contains(where: { HourlyForecastCard.validPrecipitationProbability($0.precipitationProbability) == nil }) {
+                Text("— 降水確率の情報なし")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
 private struct DailyRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let day: DayForecast
     let isToday: Bool
     let weekMin: Double
@@ -49,32 +64,83 @@ private struct DailyRow: View {
     let degrees: (Double) -> String
 
     var body: some View {
-        HStack(spacing: 12) {
-            // 三項演算子は String に型推論されるので、Text 任せでは翻訳されない
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                accessibleRow
+            } else {
+                standardRow
+            }
+        }
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityIdentifier("weather.daily.row.\(day.id)")
+    }
+
+    private var accessibleRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text(isToday ? String(localized: "今日") : day.date.weekdayLabel(in: timeZone))
                 .font(.callout.weight(isToday ? .bold : .medium))
                 .foregroundStyle(.white)
-                .lineLimit(1)
-                // 44pt は「今日」「月」を想定した幅で、英語の "Today" が2行に折り返した。
-                // 語長は言語によって変わるので、必要なぶんだけ広げつつ縮小も許す。
-                .minimumScaleFactor(0.8)
-                .frame(minWidth: 44, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
+            Text(verbatim: day.date.monthDayLabel(in: timeZone))
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.8))
+            HStack(spacing: 10) {
+                WeatherIconView(kind: day.kind, isDay: true)
+                    .frame(width: 22, height: 22)
+                Text(verbatim: HourlyForecastCard.precipitationText(day.precipitationProbability))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            HStack(spacing: 12) {
+                Text(degrees(day.tempMin))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: true, vertical: false)
+                TemperatureRangeBar(weekMin: weekMin, weekMax: weekMax, dayMin: day.tempMin, dayMax: day.tempMax, marker: currentTemperature)
+                    .frame(minWidth: 20)
+                    .frame(height: 5)
+                Text(degrees(day.tempMax))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .font(.callout.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var standardRow: some View {
+        HStack(spacing: 12) {
+            // 三項演算子は String に型推論されるので、Text 任せでは翻訳されない
+            VStack(alignment: .leading, spacing: 1) {
+                Text(isToday ? String(localized: "今日") : day.date.weekdayLabel(in: timeZone))
+                    .font(.callout.weight(isToday ? .bold : .medium))
+                    .foregroundStyle(.white)
+                Text(verbatim: day.date.monthDayLabel(in: timeZone))
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(minWidth: 44, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
 
             VStack(spacing: 1) {
                 WeatherIconView(kind: day.kind, isDay: true)
                     .frame(width: 22, height: 22)
-                if let probability = day.precipitationProbability, probability >= 20 {
-                    Text("\(Int(probability))%")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
-                }
+                Text(verbatim: HourlyForecastCard.precipitationText(day.precipitationProbability))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .frame(width: 40)
 
             Text(degrees(day.tempMin))
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(0.85))
                 .frame(width: 38, alignment: .trailing)
 
             TemperatureRangeBar(
@@ -91,9 +157,6 @@ private struct DailyRow: View {
                 .foregroundStyle(.white)
                 .frame(width: 38, alignment: .trailing)
         }
-        .padding(.vertical, 11)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
     }
 
     private var accessibilityText: String {
@@ -102,8 +165,8 @@ private struct DailyRow: View {
             ? String(localized: "今日")
             : String(localized: "\(day.date.weekdayLabel(in: timeZone))曜日")
         let base = String(localized: "\(dayLabel)、\(day.kind.label)、最低\(degrees(day.tempMin))、最高\(degrees(day.tempMax))")
-        guard let probability = day.precipitationProbability, probability >= 20 else { return base }
-        return String(localized: "\(base)、降水確率\(Int(probability))パーセント")
+        let datedBase = String(localized: "\(day.date.monthDayLabel(in: timeZone))、\(base)")
+        return HourlyForecastCard.precipitationAccessibilityText(base: datedBase, probability: day.precipitationProbability)
     }
 }
 
@@ -121,6 +184,8 @@ private struct TemperatureRangeBar: View {
             let span = max(weekMax - weekMin, 0.1)
             let start = ((dayMin - weekMin) / span).clamped(to: 0...1) * width
             let end = ((dayMax - weekMin) / span).clamped(to: 0...1) * width
+            let rangeWidth = min(max(end - start, 6), width)
+            let rangeStart = min(start, max(width - rangeWidth, 0))
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -134,16 +199,18 @@ private struct TemperatureRangeBar: View {
                             endPoint: .trailing
                         )
                     )
-                    .frame(width: max(end - start, 6))
-                    .offset(x: start)
+                    .frame(width: rangeWidth)
+                    .offset(x: rangeStart)
 
                 if let marker {
                     let position = ((marker - weekMin) / span).clamped(to: 0...1) * width
+                    let markerWidth = min(width, 7)
+                    let markerStart = (position - markerWidth / 2).clamped(to: 0...max(width - markerWidth, 0))
                     Circle()
                         .fill(.white)
-                        .frame(width: 7, height: 7)
+                        .frame(width: markerWidth, height: markerWidth)
                         .overlay(Circle().stroke(Color.black.opacity(0.3), lineWidth: 1))
-                        .offset(x: position - 3.5)
+                        .offset(x: markerStart)
                 }
             }
         }

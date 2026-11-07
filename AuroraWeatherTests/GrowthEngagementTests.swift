@@ -138,6 +138,49 @@ struct GrowthEngagementTests {
         ))
     }
 
+    @Test("最初の空という案内は全記録が1個のときに出す")
+    func firstOrbMessageRequiresFirstCollectionEntry() {
+        #expect(TodayOrbCardPolicy.progressMessage(totalOrbCount: 1, streak: 1)
+                == String(localized: "最初の空を集めました"))
+    }
+
+    @Test("記録が途切れた後は最初の空という案内に戻らない", arguments: [2, 3, 30])
+    func resumedCollectionDoesNotClaimFirstOrb(orbCount: Int) {
+        #expect(TodayOrbCardPolicy.progressMessage(totalOrbCount: orbCount, streak: 1)
+                == String(localized: "今日の空を集めました"))
+    }
+
+    @Test("2日以上続いているときは連続日数を伝える", arguments: [2, 3, 7])
+    func consecutiveCollectionMessageKeepsStreak(streak: Int) {
+        #expect(TodayOrbCardPolicy.progressMessage(totalOrbCount: 30, streak: streak)
+                == String(localized: "\(streak)日連続で集めています"))
+    }
+
+    @Test("空玉がないときは未記録の案内を展開する")
+    func emptyCollectionExpandsRecordingGuide() {
+        let presentation = OrbRecordingGuidePresentation(orbCount: 0)
+        #expect(presentation == .empty)
+        #expect(presentation.initiallyExpanded)
+        #expect(presentation.title == String(localized: "まだ空玉はありません"))
+    }
+
+    @Test("最初の数個にはカレンダーに並ぶ案内を折りたたんで出す", arguments: [1, 2, 3])
+    func beginningCollectionKeepsGuideCompact(orbCount: Int) {
+        let presentation = OrbRecordingGuidePresentation(orbCount: orbCount)
+        #expect(presentation == .beginning)
+        #expect(!presentation.initiallyExpanded)
+    }
+
+    @Test("4個目以降は普段の記録ガイドを維持する", arguments: [4, 30, 365])
+    func establishedCollectionKeepsRegularGuide(orbCount: Int) {
+        let presentation = OrbRecordingGuidePresentation(orbCount: orbCount)
+        #expect(presentation == .established)
+        #expect(!presentation.initiallyExpanded)
+        #expect(presentation.title == String(localized: "空玉はいつ残る？"))
+        #expect(presentation.summary
+                == String(localized: "アプリで自分の空の天気を取得できたとき、自動で記録されます。"))
+    }
+
     private static func orb(
         dateKey: String = "2026-10-20",
         isMilestone: Bool = false,

@@ -9,6 +9,7 @@ struct ContentView: View {
         case todayOrb
         case settings
         case wallpaper
+        case radar(SavedPlace)
 
         var id: Self { self }
 
@@ -38,8 +39,8 @@ struct ContentView: View {
             SkyBackground(
                 kind: viewModel.currentKind,
                 isDay: viewModel.currentIsDay,
-                sunrise: viewModel.currentBundle?.sunrise,
-                sunset: viewModel.currentBundle?.sunset
+                sunrise: viewModel.currentBundle?.displaySunrise,
+                sunset: viewModel.currentBundle?.displaySunset
             )
 
             if seasonal.isHalloween {
@@ -50,12 +51,20 @@ struct ContentView: View {
                     .transition(.opacity)
             }
 
+            if seasonal.isNovemberAccent,
+               let place = viewModel.pages.first(where: { $0.id == viewModel.selectionID }),
+               Hemisphere.at(latitude: place.latitude) == .northern {
+                NovemberLeaves()
+            }
+
             // 初回案内の背後にある操作をVoiceOverの移動先に残さない。
             // ViewModelは保持し、地点選択が完了したら同じ状態で画面を表示する。
             if hasSeenOnboarding {
                 TabView(selection: Bindable(viewModel).selectionID) {
                     ForEach(viewModel.pages) { place in
-                        WeatherPageView(place: place, viewModel: viewModel) {
+                        WeatherPageView(place: place, viewModel: viewModel, onOpenRadar: {
+                            activeSheet = .radar(place)
+                        }) {
                             Haptics.selection()
                             activeSheet = .todayOrb
                         }
@@ -107,6 +116,8 @@ struct ContentView: View {
                     }
             case .settings:
                 SettingsView(viewModel: viewModel)
+            case .radar(let place):
+                RadarSheet(place: place, timeZone: viewModel.bundles[place.id]?.timeZone ?? .current)
             case .wallpaper:
                 if let bundle = viewModel.currentBundle,
                    let place = viewModel.pages.first(where: { $0.id == viewModel.selectionID }) {
@@ -247,6 +258,15 @@ struct ContentView: View {
                 .accessibilityLabel("空玉コレクションを開く。連続\(OrbStore.shared.streak)日")
 
                 Spacer()
+
+                if seasonal.isNovemberAccent {
+                    Image(systemName: "leaf.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(red: 1, green: 0.76, blue: 0.45))
+                        .shadow(color: .black.opacity(0.35), radius: 2)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
 
                 if viewModel.currentBundle != nil {
                     Button {

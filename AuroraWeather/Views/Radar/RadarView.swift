@@ -1,5 +1,8 @@
 import SwiftUI
 import MapKit
+import ImageIO
+import UniformTypeIdentifiers
+import zlib
 
 // MARK: - 雨雲レーダーシート
 
@@ -8,11 +11,13 @@ struct RadarSheet: View {
     /// 地点のタイムゾーン(コマの時刻表示に使う。端末TZだと海外都市でズレる)
     var timeZone: TimeZone = .current
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var frames: [RadarFrame] = []
     @State private var frameIndex = 0
     @State private var isPlaying = false
     @State private var loadFailed = false
+    @State private var tileFailures = RadarTileFailures()
 
     private var currentFrame: RadarFrame? {
         frames.indices.contains(frameIndex) ? frames[frameIndex] : nil
@@ -21,7 +26,7 @@ struct RadarSheet: View {
     static func accessibilityValue(for frame: RadarFrame?, timeZone: TimeZone) -> String {
         guard let frame else { return "" }
         let frameKind = frame.isForecast ? String(localized: "予測") : String(localized: "実況")
-        return "\(frame.date.timeLabel(in: timeZone))、\(frameKind)"
+        return "\(frame.date.yearMonthDayLabel(in: timeZone))、\(frame.date.timeLabel(in: timeZone))、\(frameKind)"
     }
 
     /// 気象庁ナウキャストは日本周辺しか覆っていない
@@ -29,27 +34,83 @@ struct RadarSheet: View {
         RadarService.isCovered(latitude: place.latitude, longitude: place.longitude)
     }
 
+    private var radarMap: some View {
+        RadarMapView(
+                latitude: place.latitude,
+                longitude: place.longitude,
+                frame: currentFrame,
+                onOverlayChange: { frameID, generation in
+                    tileFailures.begin(frameID: frameID, generation: generation)
+                },
+                onTileResult: { frameID, generation, key, failed in
+                    if tileFailures.needsRecord(frameID: frameID, generation: generation, key: key, failed: failed) {
+                        tileFailures.record(frameID: frameID, generation: generation, key: key, failed: failed)
+                    }
+                }
+            )
+            // 警告の表示・非表示で地図の大きさを変えない。
+            // 地図が縮むと、失敗したタイルが再取得されず警告が残る場合がある。
+            .overlay(alignment: .top) {
+                if let frame = currentFrame, tileFailures.hasFailures(for: frame.id) {
+                    Text("雨雲の一部を表示できない場合があります")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.regularMaterial)
+                        .accessibilityIdentifier("radar.tile.warning")
+                }
+            }
+    }
+
+    @ViewBuilder private var radarBottom: some View {
+        Group {
+            if !isCovered { outOfRangeBanner }
+            else if loadFailed { failedBanner }
+            else if frames.isEmpty {
+                ProgressView("レーダーを読み込み中…")
+                    .padding(20)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.bottom, 40)
+            } else { controls }
+        }
+        .frame(maxWidth: .infinity)
+        .background(.background)
+    }
+
+    @ViewBuilder private var radarSource: some View {
+        if isCovered {
+            Link("出典: 気象庁", destination: DataAttribution.jmaRadar)
+                .accessibilityLabel(Text("出典: 気象庁 高解像度降水ナウキャスト"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial)
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                RadarMapView(
-                    latitude: place.latitude,
-                    longitude: place.longitude,
-                    frame: currentFrame
-                )
-                .ignoresSafeArea(edges: .bottom)
-
-                if !isCovered {
-                    outOfRangeBanner
-                } else if loadFailed {
-                    failedBanner
-                } else if frames.isEmpty {
-                    ProgressView("レーダーを読み込み中…")
-                        .padding(20)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                        .padding(.bottom, 40)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    GeometryReader { geometry in
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                radarSource
+                                radarMap.frame(height: max(300, geometry.size.height * 0.58))
+                                radarBottom
+                            }
+                        }
+                    }
                 } else {
-                    controls
+                    radarMap
+                        .safeAreaInset(edge: .bottom, spacing: 0) { radarBottom }
+                        .safeAreaInset(edge: .top, spacing: 0) { radarSource }
                 }
             }
             .navigationTitle("雨雲レーダー")
@@ -57,18 +118,6 @@ struct RadarSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("閉じる") { dismiss() }
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                // 公共データ利用規約では出典の明示が求められている。
-                // ただし提供範囲外では気象庁のデータを一枚も使っていないので出さない。
-                if isCovered {
-                    Link("出典: 気象庁 高解像度降水ナウキャスト", destination: DataAttribution.jmaRadar)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                        .background(.ultraThinMaterial)
                 }
             }
         }
@@ -87,17 +136,22 @@ struct RadarSheet: View {
     private var controls: some View {
         VStack(spacing: 10) {
             if let frame = currentFrame {
-                HStack(spacing: 8) {
-                    Text(frame.date.timeLabel(in: timeZone))
-                        .font(.headline.monospacedDigit())
-                    Text(frame.isForecast ? String(localized: "予測") : String(localized: "実況"))
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            (frame.isForecast ? Color.orange : Color.blue).opacity(0.25),
-                            in: Capsule()
-                        )
+                VStack(spacing: 4) {
+                    Text(frame.date.yearMonthDayLabel(in: timeZone))
+                        .font(.caption.monospacedDigit())
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("radar.frame.date")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            frameTime(frame)
+                            frameKind(frame)
+                        }.fixedSize(horizontal: true, vertical: false)
+                        VStack(spacing: 4) {
+                            frameTime(frame)
+                            frameKind(frame)
+                        }
+                    }
                 }
             }
             HStack(spacing: 14) {
@@ -132,6 +186,24 @@ struct RadarSheet: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+    }
+
+    private func frameTime(_ frame: RadarFrame) -> some View {
+        Text(frame.date.timeLabel(in: timeZone))
+            .font(.headline.monospacedDigit())
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func frameKind(_ frame: RadarFrame) -> some View {
+        Text(frame.isForecast ? String(localized: "予測") : String(localized: "実況"))
+            .font(.caption.weight(.bold))
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                (frame.isForecast ? Color.orange : Color.blue).opacity(0.25),
+                in: Capsule()
+            )
     }
 
     private var outOfRangeBanner: some View {
@@ -183,19 +255,89 @@ struct RadarSheet: View {
 
 // MARK: - MapKit ラッパー
 
+struct RadarTileKey: Hashable {
+    let x: Int
+    let y: Int
+    let z: Int
+    let scale: CGFloat
+
+    init(_ path: MKTileOverlayPath) {
+        x = path.x; y = path.y; z = path.z; scale = path.contentScaleFactor
+    }
+}
+
+/// フレームごとの失敗を保持し、現在のオーバーレイの結果だけで更新する。
+struct RadarTileFailures {
+    private(set) var frameID: String?
+    private(set) var generation: UUID?
+    private var failuresByFrame: [String: Set<RadarTileKey>] = [:]
+
+    var failedKeys: Set<RadarTileKey> {
+        guard let frameID else { return [] }
+        return failuresByFrame[frameID] ?? []
+    }
+
+    mutating func begin(frameID: String?, generation: UUID) {
+        self.frameID = frameID
+        self.generation = generation
+    }
+
+    mutating func record(frameID: String, generation: UUID, key: RadarTileKey, failed: Bool) {
+        guard self.frameID == frameID, self.generation == generation else { return }
+        var keys = failuresByFrame[frameID] ?? []
+        if failed {
+            keys.insert(key)
+        } else {
+            keys.remove(key)
+        }
+        if keys.isEmpty { failuresByFrame.removeValue(forKey: frameID) }
+        else { failuresByFrame[frameID] = keys }
+    }
+
+    func needsRecord(frameID: String, generation: UUID, key: RadarTileKey, failed: Bool) -> Bool {
+        self.frameID == frameID && self.generation == generation && failedKeys.contains(key) != failed
+    }
+
+    func hasFailures(for frameID: String) -> Bool {
+        self.frameID == frameID && !failedKeys.isEmpty
+    }
+}
+
+/// 同じタイルの古い要求が遅れて完了しても、最新の結果を上書きしない。
+final class RadarTileAttempts {
+    private let lock = NSLock()
+    private var latest: [RadarTileKey: UUID] = [:]
+
+    func begin(_ key: RadarTileKey) -> UUID {
+        lock.lock(); defer { lock.unlock() }
+        let id = UUID()
+        latest[key] = id
+        return id
+    }
+
+    func finish(_ key: RadarTileKey, id: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard latest[key] == id else { return false }
+        latest.removeValue(forKey: key)
+        return true
+    }
+}
+
 /// 気象庁ナウキャストのタイルを供給するオーバーレイ。
 ///
 /// 気象庁はズームレベル4・6・8・10 の**偶数だけ**を配信していて、
 /// 奇数を要求すると 200 が返るのに中身は完全に透明な PNG になる。
-/// 実測で確認した挙動なので、奇数を要求されたら1段下の偶数タイルへ読み替える
-/// (地図側は返ってきたタイルを引き伸ばして描いてくれる)。
+/// 奇数ズームでは1段下の親タイルを取得し、要求された子区画を切り出す。
 final class JMANowcastTileOverlay: MKTileOverlay {
     private let baseTime: String
     private let validTime: String
+    private let onTileResult: (@Sendable (RadarTileKey, Bool) -> Void)?
+    private let attempts = RadarTileAttempts()
 
-    init(frame: RadarFrame) {
+    init(frame: RadarFrame, onTileResult: (@Sendable (RadarTileKey, Bool) -> Void)? = nil) {
         baseTime = frame.baseTime
         validTime = frame.validTime
+        self.onTileResult = onTileResult
         super.init(urlTemplate: nil)
         tileSize = CGSize(width: 256, height: 256)
         canReplaceMapContent = false
@@ -216,12 +358,99 @@ final class JMANowcastTileOverlay: MKTileOverlay {
             + "\(baseTime)/none/\(validTime)/surf/hrpns/\(z)/\(x)/\(y).png"
         return URL(string: string)!
     }
+
+    override func loadTile(at path: MKTileOverlayPath, result: @escaping @Sendable (Data?, Error?) -> Void) {
+        // MapKitの標準ローダーと同じURLSession・エラー処理を使い、追加通信はしない。
+        let notifyResult = onTileResult
+        let key = RadarTileKey(path)
+        let attempt = attempts.begin(key)
+        let attempts = attempts
+        super.loadTile(at: path) { data, error in
+            let processed = Self.processLoadedTile(data: data, error: error, path: path)
+            if attempts.finish(key, id: attempt) {
+                notifyResult?(key, processed.data == nil || processed.error != nil)
+            }
+            result(processed.data, processed.error)
+        }
+    }
+
+    /// 標準ローダーの結果を変換する。通信失敗と欠測はそのまま返す。
+    static func processLoadedTile(data: Data?, error: Error?, path: MKTileOverlayPath) -> (data: Data?, error: Error?) {
+        guard error == nil, let data else { return (data, error) }
+        // ImageIO may produce an image from a truncated PNG; verify the PNG chunks first.
+        guard isCompletePNG(data) else {
+            return (nil, NSError(domain: "Soradama.RadarTile", code: 1))
+        }
+        if path.z.isMultiple(of: 2) {
+            // 標準ローダーはHTTPエラーの本文をエラーなしで返す場合がある。
+            // 画像として読めない本文を正常なタイルとして扱わない。
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
+                return (nil, NSError(domain: "Soradama.RadarTile", code: 1))
+            }
+            return (data, nil)
+        }
+        guard let child = childTile(from: data, x: path.x, y: path.y) else {
+            return (nil, NSError(domain: "Soradama.RadarTile", code: 1))
+        }
+        return (child, nil)
+    }
+
+    /// Validate chunk bounds and checksums before ImageIO accepts partial image data.
+    private static func isCompletePNG(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        guard bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { return false }
+        func uint32(_ offset: Int) -> UInt32 {
+            bytes[offset..<(offset + 4)].reduce(0) { ($0 << 8) | UInt32($1) }
+        }
+        var position = 8
+        var first = true
+        var hasImageData = false
+        while position <= bytes.count - 12 {
+            let length = Int(uint32(position))
+            guard length <= bytes.count - position - 12, length <= Int(UInt32.max) - 4 else { return false }
+            let type = Array(bytes[(position + 4)..<(position + 8)])
+            if first && (type != [73, 72, 68, 82] || length != 13) { return false }
+            first = false
+            let checksum = bytes.withUnsafeBytes { buffer in
+                crc32(0, buffer.baseAddress!.assumingMemoryBound(to: Bytef.self).advanced(by: position + 4), uInt(length + 4))
+            }
+            guard UInt32(checksum) == uint32(position + 8 + length) else { return false }
+            if type == [73, 68, 65, 84] { hasImageData = true }
+            position += length + 12
+            if type == [73, 69, 78, 68] {
+                return length == 0 && hasImageData && position == bytes.count
+            }
+        }
+        return false
+    }
+
+    /// 親画像の左上を(0,0)とし、要求された4つの子区画の1つを返す。
+    static func childTile(from data: Data, x: Int, y: Int) -> Data? {
+        guard x >= 0, y >= 0,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width >= 2, image.height >= 2,
+              image.width.isMultiple(of: 2), image.height.isMultiple(of: 2)
+        else { return nil }
+        let width = image.width / 2
+        let height = image.height / 2
+        let rect = CGRect(x: (x % 2) * width, y: (y % 2) * height, width: width, height: height)
+        guard let crop = image.cropping(to: rect) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, crop, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
 }
 
 struct RadarMapView: UIViewRepresentable {
     let latitude: Double
     let longitude: Double
     let frame: RadarFrame?
+    let onOverlayChange: (String?, UUID) -> Void
+    let onTileResult: (String, UUID, RadarTileKey, Bool) -> Void
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
@@ -241,19 +470,44 @@ struct RadarMapView: UIViewRepresentable {
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
+        context.coordinator.onOverlayChange = onOverlayChange
+        context.coordinator.onTileResult = onTileResult
         guard context.coordinator.currentFrameID != frame?.id else { return }
         context.coordinator.currentFrameID = frame?.id
+        let coordinator = context.coordinator
+        let generation = UUID()
+        coordinator.generation = generation
+        let newFrameID = frame?.id
+        DispatchQueue.main.async { [weak coordinator] in
+            guard let coordinator, coordinator.generation == generation else { return }
+            coordinator.onOverlayChange(newFrameID, generation)
+        }
 
         map.removeOverlays(map.overlays)
         if let frame {
-            map.addOverlay(JMANowcastTileOverlay(frame: frame), level: .aboveRoads)
+            let frameID = frame.id
+            let overlay = JMANowcastTileOverlay(frame: frame) { [weak coordinator] key, failed in
+                DispatchQueue.main.async {
+                    guard let coordinator, coordinator.generation == generation else { return }
+                    coordinator.onTileResult(frameID, generation, key, failed)
+                }
+            }
+            map.addOverlay(overlay, level: .aboveRoads)
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onOverlayChange: onOverlayChange, onTileResult: onTileResult) }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var currentFrameID: String?
+        var generation = UUID()
+        var onOverlayChange: (String?, UUID) -> Void
+        var onTileResult: (String, UUID, RadarTileKey, Bool) -> Void
+
+        init(onOverlayChange: @escaping (String?, UUID) -> Void, onTileResult: @escaping (String, UUID, RadarTileKey, Bool) -> Void) {
+            self.onOverlayChange = onOverlayChange
+            self.onTileResult = onTileResult
+        }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tile = overlay as? MKTileOverlay {

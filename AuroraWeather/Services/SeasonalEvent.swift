@@ -64,6 +64,7 @@ struct SeasonalContext: Equatable {
         )
     }
 
+    var isNovemberAccent: Bool { todayKey.hasPrefix("2026-11-") }
     var isHalloween: Bool { event == .halloween2026 }
     var isChristmas: Bool { event == .christmas2026 }
 

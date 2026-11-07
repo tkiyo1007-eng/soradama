@@ -44,6 +44,60 @@ enum TodayOrbCardPolicy {
     ) -> Bool {
         hasTodayOrb && pageID == primaryPageID
     }
+
+    /// 連続記録が途切れた後の玉も「最初」と呼ばないよう、全記録数で区別する。
+    static func progressMessage(totalOrbCount: Int, streak: Int) -> String {
+        if totalOrbCount == 1 {
+            return String(localized: "最初の空を集めました")
+        }
+        if streak > 1 {
+            return String(localized: "\(streak)日連続で集めています")
+        }
+        return String(localized: "今日の空を集めました")
+    }
+}
+
+/// 記録の少ない間だけ、既存の記録ガイドでカレンダーの育ち方を伝える。
+/// 全記録数を使い、月を移動したときに初めての案内へ戻らないようにする。
+enum OrbRecordingGuidePresentation: Equatable {
+    case empty
+    case beginning
+    case established
+
+    init(orbCount: Int) {
+        switch orbCount {
+        case ...0:
+            self = .empty
+        case 1...3:
+            self = .beginning
+        default:
+            self = .established
+        }
+    }
+
+    var initiallyExpanded: Bool { self == .empty }
+
+    var title: String {
+        switch self {
+        case .empty:
+            return String(localized: "まだ空玉はありません")
+        case .beginning:
+            return String(localized: "空玉が集まりはじめました")
+        case .established:
+            return String(localized: "空玉はいつ残る？")
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .empty:
+            return String(localized: "「自分の空」の天気を取得できた日に、1日1個ずつ残ります。")
+        case .beginning:
+            return String(localized: "1日1個、天気を取得できた日の空がカレンダーに並んでいきます。")
+        case .established:
+            return String(localized: "アプリで自分の空の天気を取得できたとき、自動で記録されます。")
+        }
+    }
 }
 
 /// 評価依頼は、使い始めではなく「空を集める習慣」ができた成功直後だけ候補にする。

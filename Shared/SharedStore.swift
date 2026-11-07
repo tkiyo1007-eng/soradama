@@ -72,7 +72,8 @@ enum SharedStore {
     static func lastPlace(from stores: [UserDefaults]) -> SavedPlace {
         for store in stores.reversed() {
             if let data = store.data(forKey: lastPlaceKey),
-               let place = try? JSONDecoder().decode(SavedPlace.self, from: data) {
+               let place = try? JSONDecoder().decode(SavedPlace.self, from: data),
+               hasValidCoordinates(place) {
                 return place
             }
         }
@@ -98,11 +99,20 @@ enum SharedStore {
                let preference = try? JSONDecoder().decode(
                    PrimaryLocationPreference.self,
                    from: data
-               ) {
+               ),
+               hasValidCoordinates(preference.place) {
                 return preference
             }
         }
         return nil
+    }
+
+    /// JSONとして読めても、破損した座標で他の保存先の正常な地点を隠さない。
+    /// 読み取り時に修復保存はせず、旧形式のデータもそのまま残す。
+    private static func hasValidCoordinates(_ place: SavedPlace) -> Bool {
+        place.latitude.isFinite && place.longitude.isFinite
+            && (-90...90).contains(place.latitude)
+            && (-180...180).contains(place.longitude)
     }
 
     /// 気温の単位を保存する。ウィジェットや Watch でも同じ単位で表示するため、
