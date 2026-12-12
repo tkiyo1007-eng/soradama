@@ -34,6 +34,44 @@ enum SharedStore {
         return result
     }
 
+    /// 自動更新では、読み取れない保存値を修復と称して上書きしない。
+    /// キーごとに確認し、正常な Widget 互換地点は引き続き更新する。
+    static func refreshPrimaryLocation(_ place: SavedPlace, mode: PrimaryLocationMode) {
+        refreshPrimaryLocation(PrimaryLocationPreference(mode: mode, place: place), to: stores)
+    }
+
+    static func refreshLastPlace(_ place: SavedPlace) {
+        refreshLastPlace(place, to: stores)
+    }
+
+    static func refreshPrimaryLocation(_ preference: PrimaryLocationPreference, to stores: [UserDefaults]) {
+        guard let primaryData = try? JSONEncoder().encode(preference),
+              let placeData = try? JSONEncoder().encode(preference.place) else { return }
+        for store in stores {
+            if canRefreshPrimary(in: store) { store.set(primaryData, forKey: primaryLocationPreferenceKey) }
+            if canRefreshPlace(in: store) { store.set(placeData, forKey: lastPlaceKey) }
+        }
+    }
+
+    static func refreshLastPlace(_ place: SavedPlace, to stores: [UserDefaults]) {
+        guard let data = try? JSONEncoder().encode(place) else { return }
+        for store in stores where canRefreshPlace(in: store) { store.set(data, forKey: lastPlaceKey) }
+    }
+
+    private static func canRefreshPrimary(in store: UserDefaults) -> Bool {
+        guard let value = store.object(forKey: primaryLocationPreferenceKey) else { return true }
+        guard let data = value as? Data,
+              let preference = try? JSONDecoder().decode(PrimaryLocationPreference.self, from: data) else { return false }
+        return hasValidCoordinates(preference.place)
+    }
+
+    private static func canRefreshPlace(in store: UserDefaults) -> Bool {
+        guard let value = store.object(forKey: lastPlaceKey) else { return true }
+        guard let data = value as? Data,
+              let place = try? JSONDecoder().decode(SavedPlace.self, from: data) else { return false }
+        return hasValidCoordinates(place)
+    }
+
     static func saveLastPlace(_ place: SavedPlace) {
         saveLastPlace(place, to: stores)
     }
@@ -56,6 +94,11 @@ enum SharedStore {
         preference?.mode != .selectedCity
     }
 
+    /// 同期済みの固定都市だけは、Watch自身の測位で置き換えない。
+    static func shouldResolveWatchLocation(hasReceivedSettings: Bool, place: SavedPlace) -> Bool {
+        !hasReceivedSettings || place.isCurrentLocation
+    }
+
     // MARK: - テスト可能な保存本体
 
     static func saveLastPlace(_ place: SavedPlace, to stores: [UserDefaults]) {
@@ -70,14 +113,28 @@ enum SharedStore {
     }
 
     static func lastPlace(from stores: [UserDefaults]) -> SavedPlace {
+        lastPlaceIfAvailable(from: stores) ?? .fallback
+    }
+
+    /// Widget は未設定・破損時に既定都市を現在のホームと誤認しない。
+    static func lastPlaceIfAvailable() -> SavedPlace? {
+        lastPlaceIfAvailable(from: stores)
+    }
+
+    static func lastPlaceIfAvailable(from stores: [UserDefaults]) -> SavedPlace? {
         for store in stores.reversed() {
             if let data = store.data(forKey: lastPlaceKey),
                let place = try? JSONDecoder().decode(SavedPlace.self, from: data),
                hasValidCoordinates(place) {
                 return place
             }
+            // 共有側の互換地点だけが読めない場合も、共有側のホームを
+            // 標準側の古い互換地点より先に確認する。
+            if let preference = primaryLocationPreference(from: [store]) {
+                return preference.place
+            }
         }
-        return .fallback
+        return nil
     }
 
     static func savePrimaryLocation(
@@ -118,12 +175,20 @@ enum SharedStore {
     /// 気温の単位を保存する。ウィジェットや Watch でも同じ単位で表示するため、
     /// アプリ本体の UserDefaults だけでなく App Group にも書き込む。
     static func saveUnits(_ units: UnitSystem) {
+        saveUnits(units, to: stores)
+    }
+
+    static func saveUnits(_ units: UnitSystem, to stores: [UserDefaults]) {
         for store in stores {
             store.set(units.rawValue, forKey: unitsKey)
         }
     }
 
     static func units() -> UnitSystem {
+        units(from: stores)
+    }
+
+    static func units(from stores: [UserDefaults]) -> UnitSystem {
         for store in stores.reversed() {
             if let raw = store.string(forKey: unitsKey), let units = UnitSystem(rawValue: raw) {
                 return units

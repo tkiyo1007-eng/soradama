@@ -7,29 +7,20 @@ struct NotificationService {
     static let rainAlertID = "soradama.rainAlert"
 
     /// 設定や通知センターに触れず、通知に使える予報を選ぶ。
-    static func rainCandidate(hours: [HourForecast], now: Date) -> (hour: HourForecast, probability: Double)? {
-        for hour in hours where hour.date > now.addingTimeInterval(45 * 60) && hour.date < now.addingTimeInterval(12 * 3600) {
+    static func rainCandidate(hours: [HourForecast], now: Date) -> (hour: HourForecast, probability: Double, start: Date)? {
+        // A duplicate time is ambiguous even if only one entry has a valid value.
+        for hour in HourForecast.orderedUnique(hours) {
+            let start = hour.date.addingTimeInterval(-3600)
+            guard start > now.addingTimeInterval(30 * 60), start < now.addingTimeInterval(12 * 3600) else { continue }
             guard let probability = PrecipitationProbability.valid(hour.precipitationProbability), probability >= 50 else { continue }
-            return (hour, probability)
+            return (hour, probability, start)
         }
         return nil
     }
 
     /// 欠測が混じる予報を「傘なしで大丈夫」と断定しない。
     static func morningProbability(hours: [HourForecast], from start: Date, through end: Date) -> Double? {
-        guard end > start else { return nil }
-        // 開始時刻を含む1時間の予報から集める。地点と端末の時差が30分単位でも対応する。
-        let window = hours.filter { $0.date > start.addingTimeInterval(-3600) && $0.date <= end }
-            .sorted { $0.date < $1.date }
-        guard let first = window.first, let last = window.last,
-              first.date <= start,
-              first.date.addingTimeInterval(3600) > start,
-              last.date.addingTimeInterval(3600) >= end,
-              zip(window, window.dropFirst()).allSatisfy({ $0.1.date.timeIntervalSince($0.0.date) == 3600 })
-        else { return nil }
-        let values = window.compactMap { PrecipitationProbability.valid($0.precipitationProbability) }
-        guard values.count == window.count else { return nil }
-        return values.max()
+        PrecipitationProbability.completeMaximum(hours: hours, from: start, until: end)
     }
 
     func requestAuthorization() async -> Bool {
@@ -53,16 +44,14 @@ struct NotificationService {
         guard let candidate = Self.rainCandidate(hours: weather.hours, now: now) else { return }
         let rainHour = candidate.hour
 
-        let fireDate = rainHour.date.addingTimeInterval(-30 * 60)
+        let fireDate = candidate.start.addingTimeInterval(-30 * 60)
         guard fireDate > now else { return }
 
         let content = UNMutableNotificationContent()
-        let isSnow = rainHour.kind == .snow
-        let label = isSnow ? String(localized: "雪") : String(localized: "雨")
-        content.title = isSnow
-            ? String(localized: "☃️ まもなく雪の予報")
-            : String(localized: "☔️ まもなく雨の予報")
-        content.body = String(localized: "\(placeName)では\(rainHour.date.hourLabel(in: weather.timeZone))ごろから\(label)の見込みです(降水確率\(Int(candidate.probability))%)。")
+        content.title = String(localized: "☔️ まもなく降水の可能性")
+        let startLabel = candidate.start.timeLabel(in: weather.timeZone)
+        let endLabel = rainHour.date.timeLabel(in: weather.timeZone)
+        content.body = String(localized: "\(placeName)では\(startLabel)〜\(endLabel)の降水確率は\(Int(candidate.probability))%です。")
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(
@@ -80,34 +69,39 @@ struct NotificationService {
 
     static let morningAlertID = "soradama.morningUmbrella"
 
+    static func morningForecast(for weather: WeatherBundle, now: Date, calendar: Calendar) -> (fireDate: Date, probability: Double)? {
+        guard let fireDate = calendar.nextDate(
+            after: now,
+            matching: DateComponents(hour: 7, minute: 0),
+            matchingPolicy: .nextTime
+        ) else { return nil }
+
+        // 通知が鳴る朝7時から日中12時間ぶんの最大降水確率で判定する
+        let windowEnd = fireDate.addingTimeInterval(12 * 3600)
+        let hours = weather.hours + weather.additionalMorningHours
+        guard let probability = morningProbability(hours: hours, from: fireDate, through: windowEnd) else { return nil }
+        return (fireDate, probability)
+    }
+
     /// 次の朝7時に、その日の傘の要否を届ける。
     /// 予約はアプリを開いた時点の予報に基づく(開くたびに入れ替わる)。
     func scheduleMorningUmbrella(for weather: WeatherBundle, placeName: String) {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [Self.morningAlertID])
-
         let calendar = Calendar.current
-        guard let fireDate = calendar.nextDate(
-            after: Date(),
-            matching: DateComponents(hour: 7, minute: 0),
-            matchingPolicy: .nextTime
-        ) else { return }
-
-        // 通知が鳴る朝7時から日中12時間ぶんの最大降水確率で判定する
-        let windowEnd = fireDate.addingTimeInterval(12 * 3600)
-        guard let probability = Self.morningProbability(hours: weather.hours, from: fireDate, through: windowEnd) else { return }
+        guard let (fireDate, probability) = Self.morningForecast(for: weather, now: Date(), calendar: calendar) else { return }
 
         let content = UNMutableNotificationContent()
         switch probability {
         case 50...:
             content.title = String(localized: "☔️ 今日は傘の出番です")
-            content.body = String(localized: "\(placeName)の日中の降水確率は最大\(Int(probability))%。傘を持ってお出かけください。")
+            content.body = String(localized: "\(placeName)の降水確率は、端末時刻の7時から19時まで最大\(Int(probability))%。傘を持ってお出かけください。")
         case 30..<50:
             content.title = String(localized: "🌂 折りたたみ傘があると安心")
-            content.body = String(localized: "\(placeName)の日中の降水確率は最大\(Int(probability))%です。")
+            content.body = String(localized: "\(placeName)の降水確率は、端末時刻の7時から19時まで最大\(Int(probability))%です。")
         default:
             content.title = String(localized: "☀️ 今日は傘なしで大丈夫そう")
-            content.body = String(localized: "\(placeName)の日中の降水確率は最大\(Int(probability))%。よい一日を！")
+            content.body = String(localized: "\(placeName)の降水確率は、端末時刻の7時から19時まで最大\(Int(probability))%。よい一日を！")
         }
         content.sound = .default
 
@@ -138,7 +132,7 @@ struct NotificationService {
 
         let content = UNMutableNotificationContent()
         content.title = String(localized: "🔮 連続\(streak)日の記録が今日で途切れそうです")
-        content.body = String(localized: "アプリを開くと今日の空玉を受け取れます。")
+        content.body = String(localized: "アプリを開いて「自分の空」の天気を確認しましょう。")
         content.sound = .default
 
         let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)

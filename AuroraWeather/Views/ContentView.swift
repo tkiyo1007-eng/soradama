@@ -16,13 +16,20 @@ struct ContentView: View {
         var isCollection: Bool { self == .collection || self == .todayOrb }
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @State private var budget = SkyMotionBudget()
     @Environment(\.requestReview) private var requestReview
-    @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
-    @State private var viewModel = WeatherViewModel()
+    @AppStorage private var hasSeenOnboarding: Bool
+    @State private var viewModel: WeatherViewModel
+    private let orbStore: OrbStore
+    private let isIsolatedPresentation: Bool
+    private let isolatedDefaults: UserDefaults?
     @State private var activeSheet: ActiveSheet?
-    @State private var orbBounce = false
+    @State private var wasBackgrounded = false
+    @State private var foregroundTask: Task<Void, Never>?
     /// 今日の空玉が記録された瞬間のお祝いトースト(通常の日)
     @State private var orbToast: OrbRecordResult?
     /// 節気・満月・連続記録の節目だけに出す、画面いっぱいのお祝い
@@ -34,43 +41,67 @@ struct ContentView: View {
     /// 期間限定の季節演出。日付の変化に追随させ、子の画面へ環境値で渡す。
     @State private var seasonal = SeasonalContext.current()
 
+    init() {
+        _hasSeenOnboarding = AppStorage(wrappedValue: false, "hasSeenOnboarding")
+        _viewModel = State(initialValue: WeatherViewModel())
+        orbStore = .shared
+        isIsolatedPresentation = false
+        isolatedDefaults = nil
+    }
+
+    #if DEBUG
+    init(qaViewModel: WeatherViewModel, orbStore: OrbStore) {
+        let defaults = UserDefaults(suiteName: "soradama.presentation.qa.\(UUID().uuidString)")!
+        _hasSeenOnboarding = AppStorage(wrappedValue: false, "hasSeenOnboarding", store: defaults)
+        _viewModel = State(initialValue: qaViewModel)
+        self.orbStore = orbStore
+        isIsolatedPresentation = true
+        isolatedDefaults = defaults
+    }
+    #endif
+
+    private var canRefreshOnForeground: Bool {
+        #if DEBUG
+        if isIsolatedPresentation { return viewModel.qaResolveLocation != nil }
+        #endif
+        return hasSeenOnboarding
+    }
+
+    private var showsMainScreen: Bool { hasSeenOnboarding || isIsolatedPresentation }
+
     var body: some View {
         ZStack {
-            SkyBackground(
-                kind: viewModel.currentKind,
-                isDay: viewModel.currentIsDay,
-                sunrise: viewModel.currentBundle?.displaySunrise,
-                sunset: viewModel.currentBundle?.displaySunset
-            )
+            let background = viewModel.backgroundBundle
+            WeatherSkyBackground(weather: background, winterHome: showsMainScreen && seasonal.isWinterHome,
+                                 saved: viewModel.cachedBundleIDs.contains(viewModel.selectionID))
+                // Fade just the sky on first load and page changes. The place,
+                // timestamp and values always change together without a delay.
+                .animation(permitsMotion ? .easeOut(duration: 0.46) : nil, value: background != nil)
+                .animation(permitsMotion ? .easeInOut(duration: 0.4) : nil, value: viewModel.selectionID)
 
             if seasonal.isHalloween {
                 HalloweenSkyGlow()
                     .transition(.opacity)
-            } else if seasonal.isChristmas {
-                ChristmasSkyGlow()
-                    .transition(.opacity)
-            }
-
-            if seasonal.isNovemberAccent,
-               let place = viewModel.pages.first(where: { $0.id == viewModel.selectionID }),
-               Hemisphere.at(latitude: place.latitude) == .northern {
-                NovemberLeaves()
             }
 
             // 初回案内の背後にある操作をVoiceOverの移動先に残さない。
             // ViewModelは保持し、地点選択が完了したら同じ状態で画面を表示する。
-            if hasSeenOnboarding {
+            if showsMainScreen {
                 TabView(selection: Bindable(viewModel).selectionID) {
                     ForEach(viewModel.pages) { place in
                         WeatherPageView(place: place, viewModel: viewModel, onOpenRadar: {
                             activeSheet = .radar(place)
-                        }) {
+                        }, onOpenCollection: {
                             Haptics.selection()
                             activeSheet = .todayOrb
-                        }
+                        }, onChoosePlace: { activeSheet = .search }, orbStore: orbStore)
+                            .environment(\.skyMotionAllowed, permitsMotion && activeSheet == nil && celebration == nil &&
+                                         viewModel.selectionID == place.id)
                             .tag(place.id)
                     }
                 }
+                // スクロール中も地名・時刻がボタンの下に入り込まない余白。
+                .padding(.top, 54)
                 .tabViewStyle(.page(indexDisplayMode: viewModel.pages.count > 1 ? .automatic : .never))
                 .indexViewStyle(.page(backgroundDisplayMode: .never))
 
@@ -81,16 +112,16 @@ struct ContentView: View {
                 orbToastView(toast)
             }
 
-            if let celebration, let orb = OrbStore.shared.orb(for: Date()) {
+            if let celebration, let orb = orbStore.orb(for: Date()) {
                 OrbCelebrationView(orb: orb, event: celebration) {
-                    withAnimation(.easeOut(duration: 0.35)) { self.celebration = nil }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35)) { self.celebration = nil }
                     activeSheet = .collection
                 }
                 .transition(.opacity)
                 .zIndex(20)
             }
 
-            if !hasSeenOnboarding {
+            if !showsMainScreen {
                 OnboardingView(viewModel: viewModel) {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
                         hasSeenOnboarding = true
@@ -108,36 +139,44 @@ struct ContentView: View {
                     .presentationDetents([.large])
             case .collection, .todayOrb:
                 OrbCollectionView(
-                    initialSelectedOrb: sheet == .todayOrb ? OrbStore.shared.orb(for: Date()) : nil
+                    initialSelectedOrb: sheet == .todayOrb ? orbStore.orb(for: Date()) : nil,
+                    store: orbStore,
+                    guideDefaults: isolatedDefaults,
+                    isolatedUnits: isIsolatedPresentation ? viewModel.units : nil,
+                    checksWidgetInstallation: !isIsolatedPresentation
                 )
                     .onAppear {
                         orbCollectionOpenedAt = Date()
                         reviewPromptToken = nil
                     }
             case .settings:
-                SettingsView(viewModel: viewModel)
+                SettingsView(viewModel: viewModel, orbStore: orbStore,
+                             reloadWidgets: !isIsolatedPresentation,
+                             isIsolatedPresentation: isIsolatedPresentation)
             case .radar(let place):
-                RadarSheet(place: place, timeZone: viewModel.bundles[place.id]?.timeZone ?? .current)
+                RadarSheet(place: place, timeZone: viewModel.bundles[place.id]?.timeZone ?? .current,
+                           isDay: viewModel.bundles[place.id]?.isDay == true)
             case .wallpaper:
-                if let bundle = viewModel.currentBundle,
-                   let place = viewModel.pages.first(where: { $0.id == viewModel.selectionID }) {
-                    WallpaperExportView(
-                        placeName: place.name,
-                        weather: bundle,
-                        degrees: viewModel.degrees,
-                        orb: OrbStore.shared.orb(for: Date())
-                    )
-                }
+                WeatherWallpaperSheet(viewModel: viewModel, orbStore: orbStore, close: { activeSheet = nil })
             }
+        }
+        .environment(\.skyMotionAllowed, permitsMotion)
+        .environment(\.skyMotionLimited, budget.limited)
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            budget = SkyMotionBudget()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            budget = SkyMotionBudget()
         }
         .task {
             // 初回はオンボーディングの「はじめる」後に読み込む
             // (何の説明もなく位置情報ダイアログを出さないため)
-            if hasSeenOnboarding {
+            if hasSeenOnboarding && !isIsolatedPresentation {
                 await viewModel.loadInitial()
             }
         }
         .onChange(of: viewModel.selectionID) { _, newID in
+            guard !isIsolatedPresentation else { return }
             Haptics.selection()
             Task { await viewModel.ensureLoaded(newID) }
         }
@@ -150,10 +189,19 @@ struct ContentView: View {
                     orbCollectionOpenedAt = Date()
                 }
                 // 初回の地点選択前に東京フォールバックを裏で取得・記録しない。
-                if hasSeenOnboarding {
-                    Task { await viewModel.ensureLoaded(viewModel.selectionID) }
+                if canRefreshOnForeground {
+                    if wasBackgrounded {
+                        foregroundTask = Task { await viewModel.refreshAfterBackground() }
+                    } else if viewModel.primaryLocationMode != .currentLocation {
+                        Task { await viewModel.ensureLoaded(viewModel.selectionID) }
+                    }
                 }
+                wasBackgrounded = false
             } else {
+                if phase == .background {
+                    wasBackgrounded = true
+                    foregroundTask?.cancel()
+                }
                 orbCollectionOpenedAt = nil
                 reviewPromptToken = nil
             }
@@ -173,12 +221,12 @@ struct ContentView: View {
             // 毎日派手に出すと特別さが薄れるので、ここで出し分ける
             let isSpecial = event.solarTerm != nil || event.isFullMoon || event.isMilestone
             if isSpecial {
-                withAnimation(.easeIn(duration: 0.3)) { celebration = event }
+                withAnimation(reduceMotion ? nil : .easeIn(duration: 0.3)) { celebration = event }
             } else {
-                withAnimation(.spring(duration: 0.5)) { orbToast = event }
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.5)) { orbToast = event }
                 Task {
                     try? await Task.sleep(for: .seconds(4))
-                    withAnimation(.easeOut(duration: 0.4)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
                         if orbToast == event { orbToast = nil }
                     }
                 }
@@ -189,6 +237,7 @@ struct ContentView: View {
     /// 起動直後には出さず、利用者がコレクションを自分で開いて見終えた後だけ依頼する。
     /// バックグラウンド中や別シートへ移った場合は、その日の依頼を静かに見送る。
     private func requestReviewAfterCollectionIfNeeded() {
+        guard !isIsolatedPresentation else { return }
         // 共通sheetのonDismissから呼ばれるため、検索・設定・壁紙を閉じただけなら
         // 評価候補を消費せず、その後にコレクションを見る機会を残す。
         guard let openedAt = orbCollectionOpenedAt else { return }
@@ -207,8 +256,8 @@ struct ContentView: View {
                   activeSheet == nil,
                   celebration == nil,
                   reviewPromptPolicy.reserveIfEligible(
-                      todayOrb: OrbStore.shared.orb(for: Date()),
-                      streak: OrbStore.shared.streak
+                      todayOrb: orbStore.orb(for: Date()),
+                      streak: orbStore.streak
                   ) else {
                 return
             }
@@ -217,30 +266,41 @@ struct ContentView: View {
         }
     }
 
+    private var permitsMotion: Bool {
+        scenePhase == .active && !reduceMotion && !budget.isPaused
+    }
+
+    private var toolbarInk: Color {
+        Color(red: 0.046, green: 0.125, blue: 0.235).opacity(opaque ? 1 : 0.69)
+    }
+
     private var topBar: some View {
         VStack {
             HStack {
+                // iPadの互換表示では、先頭側にシステムのウインドウ操作が重なる。
+                Spacer(minLength: 0)
+
                 Button {
                     Haptics.selection()
-                    guard !reduceMotion else {
-                        activeSheet = .collection
-                        return
-                    }
-                    withAnimation(.interpolatingSpring(stiffness: 320, damping: 8)) {
-                        orbBounce = true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        withAnimation(.easeOut(duration: 0.2)) { orbBounce = false }
-                        activeSheet = .collection
-                    }
+                    activeSheet = .collection
                 } label: {
-                    MiniOrbIcon()
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .scaleEffect(orbBounce ? 1.35 : 1.0)
+                    ViewThatFits(in: .horizontal) {
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Label("空玉コレクション", systemImage: "calendar")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 13)
+                                .fixedSize()
+                        }
+                        Image(systemName: "calendar")
+                            .font(.title3)
+                            .frame(width: 44)
+                    }
+                        .foregroundStyle(.white)
+                        .frame(height: 44)
+                        .background(toolbarInk, in: Capsule())
                         .overlay(alignment: .topTrailing) {
                             // 連続日数バッジ。数字が見えているだけで「途切れさせたくない」動機になる
-                            let streak = OrbStore.shared.streak
+                            let streak = orbStore.streak
                             if streak > 1 {
                                 Text("\(streak)")
                                     .font(.system(.caption2, design: .rounded).weight(.bold))
@@ -255,18 +315,7 @@ struct ContentView: View {
                             }
                         }
                 }
-                .accessibilityLabel("空玉コレクションを開く。連続\(OrbStore.shared.streak)日")
-
-                Spacer()
-
-                if seasonal.isNovemberAccent {
-                    Image(systemName: "leaf.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(red: 1, green: 0.76, blue: 0.45))
-                        .shadow(color: .black.opacity(0.35), radius: 2)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                }
+                .accessibilityLabel("空玉コレクションを開く。連続\(orbStore.streak)日")
 
                 if viewModel.currentBundle != nil {
                     Button {
@@ -277,7 +326,7 @@ struct ContentView: View {
                             .font(.title3)
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(toolbarInk, in: Circle())
                     }
                     .accessibilityLabel("今日の空を壁紙として保存")
                 }
@@ -290,9 +339,10 @@ struct ContentView: View {
                         .font(.title3)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .background(toolbarInk, in: Circle())
                 }
                 .accessibilityLabel("都市を検索")
+                .accessibilityHint("現在地を設定することもできます")
 
                 Button {
                     Haptics.selection()
@@ -302,10 +352,11 @@ struct ContentView: View {
                         .font(.title3)
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .background(toolbarInk, in: Circle())
                 }
                 .accessibilityLabel("設定")
             }
+            .buttonStyle(SkyPress())
             // 固定横並びの操作群だけはAX最大サイズで記号が重ならないよう上限を持たせる。
             // 各ボタンのVoiceOverラベルと44ptのタップ領域はそのまま維持する。
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -324,7 +375,7 @@ struct ContentView: View {
                 activeSheet = .collection
             } label: {
                 HStack(spacing: 10) {
-                    if let orb = OrbStore.shared.orb(for: Date()) {
+                    if let orb = orbStore.orb(for: Date()) {
                         OrbView(orb: orb, size: 34)
                             .seasonalOrbAccent(seasonal.decoration(for: orb), size: 34)
                     }
@@ -341,7 +392,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(toolbarInk, in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
@@ -357,64 +408,57 @@ struct ContentView: View {
     }
 }
 
-/// トップバー用の小さなガラス玉アイコン。
-/// ゆっくり明滅・膨張することで「生きている」印象を与える(呼吸の演出)。
-private struct MiniOrbIcon: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// 壁紙表示中に保存済み天気が期限切れになった場合も更新できる。
+struct WeatherWallpaperSheet: View {
+    let viewModel: WeatherViewModel
+    var orbStore: OrbStore = .shared
+    let close: () -> Void
 
-    @ViewBuilder
     var body: some View {
-        if reduceMotion {
-            // Reduce Motion時はTimelineView自体を生成せず、20fpsの更新も完全に止める。
-            icon(breath: 0.5)
+        if let bundle = viewModel.currentBundle,
+           let place = viewModel.pages.first(where: { $0.id == viewModel.selectionID }) {
+            let today = orbStore.orb(for: Date())
+            let showsOrb = TodayOrbCardPolicy.shouldShow(pageID: place.id,
+                                                         primaryPageID: viewModel.pages.first?.id,
+                                                         hasTodayOrb: today?.placeName == place.name)
+            WallpaperExportView(placeName: place.name, weather: bundle, degrees: viewModel.degrees,
+                                orb: showsOrb ? today : nil)
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 20)) { timeline in
-                let breath = (sin(timeline.date.timeIntervalSinceReferenceDate * 1.15) + 1) / 2
-                icon(breath: breath)
+            NavigationStack {
+                ErrorStateView(message: String(localized: "更新して最新の天気を確認してください。"),
+                               isLoading: viewModel.loadingIDs.contains(viewModel.selectionID)) {
+                    Task { await viewModel.ensureLoaded(viewModel.selectionID, force: true) }
+                }
+                .background(Color(red: 0.12, green: 0.15, blue: 0.25))
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる", action: close) } }
             }
         }
     }
+}
 
-    private func icon(breath: Double) -> some View {
-        ZStack {
-            // 呼吸に合わせて外側へ広がるやわらかな光
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color(red: 0.55, green: 0.80, blue: 1.0).opacity(0.35 * breath), .clear],
-                        center: .center,
-                        startRadius: 2,
-                        endRadius: 16
-                    )
-                )
-                .frame(width: 34, height: 34)
-                .blendMode(.screen)
+/// 本体と隔離QAで同じ天気背景を使用する。
+struct WeatherSkyBackground: View {
+    let weather: WeatherBundle?
+    var winterHome = false
 
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.35, green: 0.65, blue: 0.98), Color(red: 0.22, green: 0.30, blue: 0.72)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [.white.opacity(0.65 + 0.3 * breath), .clear],
-                            center: UnitPoint(x: 0.32, y: 0.25),
-                            startRadius: 0,
-                            endRadius: 8
-                        )
-                    )
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.45 + 0.25 * breath), lineWidth: 0.8)
+    var saved = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        if let weather {
+            TimelineView(.everyMinute) { frame in
+                WinterSky(weather: weather, at: saved ? weather.fetchedAt : frame.date, winter: winterHome)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.65), value: weather.kind)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.65), value: weather.fetchedAt)
             }
-            .frame(width: 22, height: 22)
-            .scaleEffect(1 + 0.05 * breath)
+            .ignoresSafeArea()
+        } else {
+            // 天気がないときに晴れや昼の背景を推測しない。
+            LinearGradient(colors: [Color(red: 0.12, green: 0.15, blue: 0.25),
+                                    Color(red: 0.22, green: 0.25, blue: 0.34)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
         }
-        .frame(width: 34, height: 34)
     }
 }
 

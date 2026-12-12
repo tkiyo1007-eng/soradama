@@ -7,15 +7,20 @@ struct WeatherEntry: TimelineEntry {
     let date: Date
     let placeName: String
     let weather: WeatherBundle?
-    let cachedAt: Date?
+    let cachedWeatherTime: Date?
+    var cachedDeadline: Date? = nil
 
-    var isCached: Bool { cachedAt != nil }
+    var isCached: Bool { cachedWeatherTime != nil }
+
+    static var noPlace: WeatherEntry {
+        WeatherEntry(date: .now, placeName: String(localized: "地点を設定"), weather: nil, cachedWeatherTime: nil)
+    }
 
     static let placeholder = WeatherEntry(
         date: .now,
         placeName: String(localized: "東京"),
         weather: nil,
-        cachedAt: nil
+        cachedWeatherTime: nil
     )
 }
 
@@ -35,30 +40,48 @@ struct WeatherTimelineProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<WeatherEntry>) -> Void) {
         Task {
             let entry = await makeEntry()
+            let deadline = entry.cachedDeadline ?? entry.weather?.displayDeadline
+            let entries = WeatherSnapshotCache.timelineEntries(current: entry, at: entry.date, expires: deadline) { date in
+                WeatherEntry(date: date, placeName: entry.placeName, weather: nil, cachedWeatherTime: nil)
+            }
             // 30 分ごとに更新
             let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
-            completion(Timeline(entries: [entry], policy: .after(next)))
+            completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
 
     private func makeEntry() async -> WeatherEntry {
-        let place = SharedStore.lastPlace()
+        guard let place = SharedStore.lastPlaceIfAvailable() else { return .noPlace }
         do {
             let weather = try await service.fetch(
                 latitude: place.latitude,
                 longitude: place.longitude
             )
-            WeatherSnapshotCache.save(weather, for: place)
-            return WeatherEntry(date: Date(), placeName: place.name, weather: weather, cachedAt: nil)
+            // 通信中にホームが変わったら、旧地点の結果を共有キャッシュへ保存しない。
+            guard let currentPlace = SharedStore.lastPlaceIfAvailable() else { return .noPlace }
+            guard currentPlace.id == place.id,
+                  currentPlace.latitude == place.latitude,
+                  currentPlace.longitude == place.longitude else {
+                return cachedEntry(for: currentPlace)
+            }
+            WeatherSnapshotCache.save(weather, for: currentPlace)
+            return WeatherEntry(date: Date(), placeName: currentPlace.name, weather: weather, cachedWeatherTime: nil)
         } catch {
-            let cached = WeatherSnapshotCache.loadSnapshot(for: place)
-            return WeatherEntry(
-                date: Date(),
-                placeName: place.name,
-                weather: cached?.weather,
-                cachedAt: cached?.savedAt
-            )
+            guard let currentPlace = SharedStore.lastPlaceIfAvailable() else { return .noPlace }
+            return cachedEntry(for: currentPlace)
         }
+    }
+
+    private func cachedEntry(for place: SavedPlace) -> WeatherEntry {
+        let cached = WeatherSnapshotCache.loadSnapshot(for: place)
+        return WeatherEntry(
+            date: Date(),
+            placeName: place.name,
+            weather: cached?.weather,
+            // 保存時刻ではなく、表示する天気データに付いた時刻を示す。
+            cachedWeatherTime: cached?.weather.fetchedAt,
+            cachedDeadline: cached?.displayDeadline
+        )
     }
 }
 
@@ -84,6 +107,7 @@ struct AuroraWeatherWidget: Widget {
 
 struct AuroraWeatherWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.locale) private var locale
     let entry: WeatherEntry
 
     private var kind: WeatherKind { entry.weather?.kind ?? .partlyCloudy }
@@ -100,17 +124,12 @@ struct AuroraWeatherWidgetView: View {
         let currentConditions = String(
             localized: "\(entry.placeName)、\(weather.kind.label)、\(degrees(weather.temperature))"
         )
-        guard entry.isCached else { return currentConditions }
-        return currentConditions + " · " + cachedStatusText
-    }
-
-    private var cachedStatusText: String {
-        guard let cachedAt = entry.cachedAt else { return "" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
-        return String(localized: "保存済みの天気")
-            + " · "
-            + formatter.localizedString(for: cachedAt, relativeTo: entry.date)
+        let partial = family == .systemMedium && hourSample(weather).contains(where: { !$0.hasKnownDaylight })
+            ? " · " + String(localized: "時間別の一部を表示できません") : ""
+        let date = ForecastTimeLabels.dateTime(weather.fetchedAt, in: weather.timeZone, locale: locale)
+        let timestamp = String(localized: "天気の対象日時") + ": " + date
+        let source = entry.isCached ? String(localized: "保存済みの天気") + " · " : ""
+        return currentConditions + " · " + source + timestamp + partial
     }
 
     private var isAccessory: Bool {
@@ -140,6 +159,7 @@ struct AuroraWeatherWidgetView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
+                    .overlay(.black.opacity(0.28))
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -171,7 +191,7 @@ struct AuroraWeatherWidgetView: View {
         } else {
             Label(
                 "\(degrees(entry.weather?.temperature)) \(kind.label)",
-                systemImage: kind.symbolName(isDay: isDay)
+                systemImage: entry.isCached ? "clock.arrow.circlepath" : kind.symbolName(isDay: isDay)
             )
         }
     }
@@ -180,6 +200,9 @@ struct AuroraWeatherWidgetView: View {
         VStack(spacing: -1) {
             if entry.weather == nil {
                 Image(systemName: "questionmark")
+                    .font(.system(size: 13, weight: .semibold))
+            } else if entry.isCached {
+                Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 13, weight: .semibold))
             } else {
                 WeatherIconView(kind: kind, isDay: isDay)
@@ -195,6 +218,7 @@ struct AuroraWeatherWidgetView: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 3) {
                 Text(entry.placeName)
+                    .minimumScaleFactor(0.35)
                     .lineLimit(1)
                 if entry.isCached {
                     Image(systemName: "clock.arrow.circlepath")
@@ -222,76 +246,113 @@ struct AuroraWeatherWidgetView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var placeHeading: some View {
+        Text(verbatim: entry.placeName)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder
+    private var forecastStamp: some View {
+        if let weather = entry.weather {
+            let style = Date.FormatStyle(locale: locale, timeZone: weather.timeZone)
+                .month(.defaultDigits).day().hour().minute()
+            let date = Text(verbatim: weather.fetchedAt.formatted(style))
+            let label = entry.isCached ? Text("保存済み予報") : Text("予報")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    label
+                    date
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    label
+                    date
+                }
+            }
+            .font(.caption2.weight(.medium))
+            .monospacedDigit()
+        }
+    }
+
     private var smallView: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(entry.placeName)
-                .font(.footnote.weight(.semibold))
-                .lineLimit(1)
-
-            Text(degrees(entry.weather?.temperature))
-                .font(.system(size: 40, weight: .light))
-
+            placeHeading
+            forecastStamp
             Spacer(minLength: 0)
-
-            if entry.weather != nil {
-                WeatherIconView(kind: kind, isDay: isDay)
-                    .frame(width: 22, height: 22)
-            }
-            Text(weatherStatusText)
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-            if entry.isCached {
-                Label("保存済み", systemImage: "clock.arrow.circlepath")
-                    .font(.caption2)
-                    .lineLimit(1)
-            } else if let weather = entry.weather {
-                Text("最高\(degrees(weather.todayMax)) 最低\(degrees(weather.todayMin))")
-                    .font(.caption2)
-                    .opacity(0.85)
+            if let weather = entry.weather {
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        conditionRow
+                        Text(weatherStatusText).font(.caption.weight(.medium))
+                        if !entry.isCached, weather.todayMax != nil || weather.todayMin != nil {
+                            Text("最高\(degrees(weather.todayMax)) 最低\(degrees(weather.todayMin))")
+                                .font(.caption2)
+                        }
+                    }
+                    conditionRow
+                }
+            } else {
+                Text(weatherStatusText).font(.caption)
             }
         }
         .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var conditionRow: some View {
+        HStack(spacing: 5) {
+            Text(degrees(entry.weather?.temperature))
+                .font(.system(size: 30, weight: .light))
+            WeatherIconView(kind: kind, isDay: isDay)
+                .frame(width: 22, height: 22)
+        }
     }
 
     private var mediumView: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(entry.placeName)
-                        .lineLimit(1)
-                    if entry.isCached {
-                        Label("保存済み", systemImage: "clock.arrow.circlepath")
-                            .font(.caption2)
-                            .lineLimit(1)
-                    }
+        VStack(alignment: .leading, spacing: 3) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    placeHeading
+                    forecastStamp
                 }
-                .font(.footnote.weight(.semibold))
-                Text(degrees(entry.weather?.temperature))
-                    .font(.system(size: 40, weight: .light))
-                if entry.weather != nil {
-                    WeatherIconView(kind: kind, isDay: isDay)
-                        .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    placeHeading
+                    forecastStamp
                 }
-                Text(weatherStatusText)
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
-
             Spacer(minLength: 0)
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if entry.weather != nil { conditionRow }
+                    Text(weatherStatusText)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
 
-            if let weather = entry.weather {
-                HStack(spacing: 14) {
-                    ForEach(hourSample(weather)) { hour in
-                        VStack(spacing: 5) {
-                            Text(hour.date.hourLabel(in: weather.timeZone))
-                                .font(.caption2)
-                                .opacity(0.8)
-                            WeatherIconView(kind: hour.kind, isDay: hour.isDay)
-                                .frame(width: 18, height: 18)
-                            Text(degrees(hour.temperature))
-                                .font(.caption.weight(.semibold))
+                if let weather = entry.weather {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if hourSample(weather).contains(where: { !$0.hasKnownDaylight }) {
+                            Text("時間別の一部を表示できません").font(.caption2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(alignment: .bottom, spacing: 6) {
+                            ForEach(hourSample(weather).filter(\.hasKnownDaylight)) { hour in
+                                VStack(spacing: 5) {
+                                    let time = ForecastTimeLabels.time(hour.date, in: weather.timeZone)
+                                        .replacingOccurrences(of: "\u{202F}", with: " ")
+                                        .replacingOccurrences(of: "\u{00A0}", with: " ")
+                                    Text(verbatim: time)
+                                        .font(.caption2)
+                                        .opacity(0.8)
+                                        .multilineTextAlignment(.center)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    WeatherIconView(kind: hour.kind, isDay: hour.isDay)
+                                        .frame(width: 18, height: 18)
+                                    Text(degrees(hour.temperature))
+                                        .font(.caption.weight(.semibold))
+                                }
+                            }
                         }
                     }
                 }
@@ -302,15 +363,12 @@ struct AuroraWeatherWidgetView: View {
     }
 
     private func hourSample(_ weather: WeatherBundle) -> [HourForecast] {
-        // 2 時間おきに 4 コマ
-        let candidates = weather.upcomingHours(from: entry.date).dropFirst()
-        return Array(candidates.enumerated().filter { $0.offset % 2 == 0 }.map(\.element).prefix(4))
+        weather.widgetHourForecasts(from: entry.date)
     }
 
     /// アプリ本体で選んだ気温の単位(摂氏/華氏)に合わせて表示する。
     /// App Group 経由で設定を読むため、アプリとウィジェットで表示が食い違わない。
     private func degrees(_ celsius: Double?) -> String {
-        guard let celsius else { return "--°" }
-        return "\(Int(SharedStore.units().convert(celsius).rounded()))°"
+        SharedStore.units().degrees(celsius)
     }
 }

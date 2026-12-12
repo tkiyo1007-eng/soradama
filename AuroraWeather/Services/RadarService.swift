@@ -21,9 +21,15 @@ struct RadarFrame: Identifiable, Equatable {
 }
 
 struct RadarService {
-    private struct TargetTime: Decodable {
+    struct TargetTime: Decodable, Sendable {
         let basetime: String
         let validtime: String
+    }
+
+    struct Frames {
+        let items: [RadarFrame]
+        let missingObservation: Bool
+        let missingForecast: Bool
     }
 
     /// 気象庁ナウキャストが覆っているのは日本周辺だけ。
@@ -38,10 +44,18 @@ struct RadarService {
     /// 一覧の順序に依存せず、時刻順にそろえてから間引く。
     /// また5分刻みのままだと実況だけで36コマになりアニメーションが冗長なので、
     /// 10分刻みへ間引いている。
-    func fetchFrames() async throws -> [RadarFrame] {
-        async let pastTask = load(kind: "N1")
-        async let forecastTask = load(kind: "N2")
-        let (past, forecast) = try await (pastTask, forecastTask)
+    func fetchFrames() async throws -> Frames {
+        try await fetchFrames { kind in try await Self.load(kind: kind) }
+    }
+
+    func fetchFrames(load: @escaping @Sendable (String) async throws -> [TargetTime]) async throws -> Frames {
+        async let pastTask = Self.optionalLoad("N1", load: load)
+        async let forecastTask = Self.optionalLoad("N2", load: load)
+        let (pastResult, forecastResult) = await (pastTask, forecastTask)
+        try Task.checkCancellation()
+        let past = pastResult ?? []
+        let forecast = forecastResult ?? []
+        guard !past.isEmpty || !forecast.isEmpty else { throw URLError(.cannotLoadFromNetwork) }
 
         // 実況: 直近1時間ぶんを10分刻みで
         let recentPast = Array(past.sorted { $0.validtime > $1.validtime }.prefix(12))
@@ -57,14 +71,19 @@ struct RadarService {
             .map { RadarFrame(baseTime: $0.element.basetime, validTime: $0.element.validtime, isForecast: true) }
             .reversed()
 
-        return (Array(recentPast) + Array(nowcast)).sorted { a, b in
+        let items = (Array(recentPast) + Array(nowcast)).sorted { a, b in
             if a.validTime != b.validTime { return a.validTime < b.validTime }
             if a.isForecast != b.isForecast { return !a.isForecast }
             return a.baseTime < b.baseTime
         }
+        return Frames(items: items, missingObservation: past.isEmpty, missingForecast: forecast.isEmpty)
     }
 
-    private func load(kind: String) async throws -> [TargetTime] {
+    private static func optionalLoad(_ kind: String, load: @escaping @Sendable (String) async throws -> [TargetTime]) async -> [TargetTime]? {
+        try? await load(kind)
+    }
+
+    private static func load(kind: String) async throws -> [TargetTime] {
         guard let url = URL(string: "https://www.jma.go.jp/bosai/jmatile/data/nowc/targetTimes_\(kind).json") else {
             throw URLError(.badURL)
         }

@@ -91,11 +91,11 @@ enum OrbRecordingGuidePresentation: Equatable {
     var summary: String {
         switch self {
         case .empty:
-            return String(localized: "「自分の空」の天気を取得できた日に、1日1個ずつ残ります。")
+            return String(localized: "「自分の空」の当日の日別予報が揃った日に、1日1個ずつ残ります。")
         case .beginning:
-            return String(localized: "1日1個、天気を取得できた日の空がカレンダーに並んでいきます。")
+            return String(localized: "1日1個、当日の日別予報が揃った日の空がカレンダーに並んでいきます。")
         case .established:
-            return String(localized: "アプリで自分の空の天気を取得できたとき、自動で記録されます。")
+            return String(localized: "アプリで自分の空の当日の日別予報が揃ったとき、自動で記録されます。")
         }
     }
 }

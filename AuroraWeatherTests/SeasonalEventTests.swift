@@ -2,8 +2,6 @@ import Testing
 import Foundation
 @testable import AuroraWeather
 
-/// 2026年の季節演出は、端末ローカルのグレゴリオ暦で、ハロウィンは10月1日〜31日、
-/// クリスマスは12月1日〜25日だけ有効。期間後に自動で戻り、他の年には開催しないことを固定する。
 struct SeasonalEventTests {
     @Test("秋の写真風背景は対応する天気と時間帯だけに適用する")
     func novemberPhotoBackgroundSelection() {
@@ -112,7 +110,7 @@ struct SeasonalEventTests {
         #expect(context.todayKey == DailyOrb.key(for: now))
     }
 
-    @Test("11月の葉は12月のクリスマス演出に引き継ぐ")
+    @Test("11月の演出から12月の冬ホームへ切り替わる")
     func novemberAccentBoundaries() {
         let zone = "Asia/Tokyo"
         let cal = calendar(zone)
@@ -123,7 +121,7 @@ struct SeasonalEventTests {
         #expect(context("2026-11-01 00:00:00").isNovemberAccent)
         #expect(context("2026-11-30 23:59:59").isNovemberAccent)
         #expect(!context("2026-12-01 00:00:00").isNovemberAccent)
-        #expect(context("2026-12-01 00:00:00").isChristmas)
+        #expect(context("2026-12-01 00:00:00").isWinterHome)
     }
 
     @Test("画面用の状態は既定で開催なし")
@@ -181,72 +179,17 @@ struct SeasonalEventTests {
                 != OrbShareImageKey(orb: novemberOrb, seasonal: context("2026-12-01 00:00:00")))
     }
 
-    // MARK: - クリスマス
-
-    @Test("11月30日と12月1日の境界", arguments: ["Asia/Tokyo", "America/Los_Angeles", "UTC"])
-    func christmasStartBoundary(zone: String) {
-        let calendar = calendar(zone)
-        #expect(SeasonalEvent.active(at: date("2026-11-30 23:59:59", in: zone), calendar: calendar) == nil)
-        #expect(SeasonalEvent.active(at: date("2026-12-01 00:00:00", in: zone), calendar: calendar) == .christmas2026)
-    }
-
-    @Test("12月25日と12月26日の境界", arguments: ["Asia/Tokyo", "America/Los_Angeles", "UTC"])
-    func christmasEndBoundary(zone: String) {
-        let calendar = calendar(zone)
-        #expect(SeasonalEvent.active(at: date("2026-12-25 23:59:59", in: zone), calendar: calendar) == .christmas2026)
-        #expect(SeasonalEvent.active(at: date("2026-12-26 00:00:00", in: zone), calendar: calendar) == nil)
-        #expect(SeasonalEvent.active(at: date("2026-12-31 12:00:00", in: zone), calendar: calendar) == nil)
-    }
-
-    @Test("ハロウィンとクリスマスの間の11月は開催なし。他の年の12月も開催しない")
-    func christmasOnlyIn2026() {
-        let calendar = calendar("Asia/Tokyo")
-        #expect(SeasonalEvent.active(at: date("2026-11-15 12:00:00", in: "Asia/Tokyo"), calendar: calendar) == nil)
-        for year in [2025, 2027] {
-            #expect(SeasonalEvent.active(at: date("\(year)-12-10 12:00:00", in: "Asia/Tokyo"), calendar: calendar) == nil)
-        }
-        #expect(SeasonalEvent.active(at: date("2027-01-01 00:00:00", in: "Asia/Tokyo"), calendar: calendar) == nil)
-    }
-
-    @Test("和暦・仏暦の端末でもクリスマスはグレゴリオ暦の日付で判定する")
-    func christmasNonGregorianDeviceCalendar() {
-        for kind in [Calendar.Identifier.japanese, .buddhist] {
-            let calendar = calendar("Asia/Tokyo", kind: kind)
-            #expect(SeasonalEvent.active(at: date("2026-12-24 20:00:00", in: "Asia/Tokyo"), calendar: calendar) == .christmas2026)
-            #expect(SeasonalEvent.active(at: date("2026-12-26 00:00:00", in: "Asia/Tokyo"), calendar: calendar) == nil)
-        }
-    }
-
-    @Test("クリスマスの飾りも開催中の今日の玉だけ")
-    func christmasDecoratesOnlyToday() {
-        let calendar = calendar("Asia/Tokyo")
-        func orb(_ key: String) -> DailyOrb {
-            DailyOrb(dateKey: key, kind: .snow, tempMax: 5, tempMin: -1, humidity: 70,
-                     precipProbability: nil, placeName: "")
-        }
-        let during = SeasonalContext.live(now: date("2026-12-24 09:00:00", in: "Asia/Tokyo"), calendar: calendar)
-        #expect(during.isChristmas)
-        #expect(!during.isHalloween)
-        #expect(during.decoration(for: orb("2026-12-24")) == .christmas2026)
-        #expect(during.decoration(for: orb("2026-12-23")) == nil)
-        #expect(during.decoration(for: orb("2000-12-15")) == nil)
-
-        let after = SeasonalContext.live(now: date("2026-12-26 00:00:00", in: "Asia/Tokyo"), calendar: calendar)
-        #expect(!after.isChristmas)
-        #expect(after.decoration(for: orb("2026-12-26")) == nil)
-
-        // 12月25日の詳細を開いたまま26日になると、共有画像を作り直す
-        let lastDay = orb("2026-12-25")
-        let before = OrbShareImageKey(
-            orb: lastDay,
-            seasonal: .live(now: date("2026-12-25 23:59:59", in: "Asia/Tokyo"), calendar: calendar)
-        )
-        let next = OrbShareImageKey(
-            orb: lastDay,
-            seasonal: .live(now: date("2026-12-26 00:00:00", in: "Asia/Tokyo"), calendar: calendar)
-        )
-        #expect(before.decoration == .christmas2026)
-        #expect(next.decoration == nil)
-        #expect(before != next)
+    @Test("12月は冬ホームだけを表示し、今日の空玉と共有画像に行事の飾りを付けない",
+          arguments: [1, 24, 25, 26, 31])
+    func winterHomeWithoutEventDecoration(day: Int) {
+        let key = String(format: "2026-12-%02d", day)
+        let now = date(key + " 12:00:00", in: "Asia/Tokyo")
+        let cal = calendar("Asia/Tokyo")
+        let context = SeasonalContext.live(now: now, calendar: cal)
+        let orb = DailyOrb(dateKey: key, kind: .snow, tempMax: 5, tempMin: -1,
+                           humidity: 70, precipProbability: nil, placeName: "")
+        #expect(context.isWinterHome && context.event == nil)
+        #expect(context.decoration(for: orb) == nil)
+        #expect(OrbShareImageKey(orb: orb, seasonal: context).decoration == nil)
     }
 }

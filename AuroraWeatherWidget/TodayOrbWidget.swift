@@ -49,12 +49,14 @@ struct TodayOrbProvider: TimelineProvider {
     }
 
     private func makeEntry() -> TodayOrbEntry {
-        let store = OrbStore.shared
+        // Reload shared JSON for each entry; a long-lived singleton retains stale orbs.
+        let store = OrbStore()
+        let now = Date()
         return TodayOrbEntry(
-            date: Date(),
-            orb: store.orb(for: Date()),
-            streak: store.streak,
-            monthCount: store.count(inMonthOf: Date())
+            date: now,
+            orb: store.orb(for: now),
+            streak: store.streak(at: now),
+            monthCount: store.count(inMonthOf: now)
         )
     }
 }
@@ -77,7 +79,7 @@ struct TodayOrbWidgetView: View {
 
     private var accessibilityText: String {
         guard let orb = entry.orb else {
-            return String(localized: "今日の空玉はまだありません。アプリを開くと記録されます")
+            return String(localized: "今日の空玉はまだありません。アプリで今日の日別予報が揃うと記録されます")
         }
         return String(localized: "今日の空玉、\(orb.kind.label)、\(entry.streak)日連続")
     }

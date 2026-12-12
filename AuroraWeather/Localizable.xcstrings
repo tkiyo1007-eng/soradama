@@ -1,8 +1,212 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "天気の表示期限が切れました": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The weather is too old to display"}}}},
+    "この月、最初の雪の空玉は%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "First snow orb of the month on %@"}}}},
+    "この月、最初に集めた空です": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your first sky of the month"}}}},
+    "晴れの空玉が多く集まりました": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Mostly sunny skies in your collection"}}}},
+    "雨の空玉が多く集まりました": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rainy skies filled your collection"}}}},
+    "今後10時間に、降水確率%lld%%の時間帯があります": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "One of the next 10 hours has a %lld%% chance of rain or snow."}}}},
+    "10〜12時間後に、降水確率%lld%%の時間帯があります": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "10–12 hours from now: a %lld%% chance of rain or snow for one hour."}}}},
+    "今後10時間の最大降水確率は不明": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Chance of rain or snow: 10-hour maximum unavailable."}}}},
+    "%@〜%@は傘を": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bring an umbrella from %1$@ to %2$@"}}}},
+    "%@〜%@は折りたたみ傘を": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pack a small umbrella for %1$@ to %2$@"}}}},
+    "雨の予報。傘を忘れずに": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain forecast. Take an umbrella."}}}},
+    "霧雨の予報。雨具を忘れずに": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Drizzle forecast. Bring rain gear."}}}},
+    "雪の予報。濡れにくい靴で": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Snow forecast. Wear waterproof shoes."}}}},
+    "雷雨の予報。外出は慎重に": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Thunderstorms forecast. Take care if you go out."}}}},
+    "降水確率は低め。いちばん高いのは%@〜%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Low chance of rain or snow, highest from %1$@ to %2$@"}}}},
+    "折りたたみ傘があると安心": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pack a small umbrella just in case"}}}},
+    "出かけるなら傘を": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Take an umbrella if you head out"}}}},
+    "雨や雪の可能性は低め": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain or snow is unlikely"}}}},
+    "同じ確率の時間帯がほかにもあります": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The chance is just as high again later"}}}},
+    "今後10時間の最大降水確率 %lld%%": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Next 10 hours: up to %lld%% chance of rain or snow"}}}},
+    "この時間帯の予報を見る": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Show the hourly forecast for this time"}}}},
+    "予報の空玉、%@、%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Forecast orb, %1$@, %2$@"}}}},
+    "天気の日時\n%@\n%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Weather data time\n%1$@\n%2$@"}}}},
+    "今朝9時まで\n最低 %@\n%@ごろ": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Through 9 AM\nLow %1$@\nAround %2$@"}}}},
+    "今夜〜明朝\n最低 %@\n今夜%@ごろ": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Overnight low\n%1$@\nAround %2$@ tonight"}}}},
+    "今夜〜明朝\n最低 %@\n明朝%@ごろ": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Overnight low\n%1$@\nAround %2$@ tomorrow"}}}},
+    "12月の風景": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "December scenery"}}}},
+    "記録時の湿度": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Humidity at recording"}}}},
+    "一日の最大降水確率": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Day’s highest chance of rain or snow"}}}},
+    "選択地点：%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Selected location: %@"}}}},
+    "今日の空玉を見る": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "View today’s orb"}}}},
+    "窓に咲く霜": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Frost on the window"}}}},
+    "薄氷のプリズム": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Prism on ice"}}}},
+    "霧氷と窓あかり": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Frost and window light"}}}},
+    "白樺の木漏れ日": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sunlight through the birches"}}}},
+    "川面に落ちる雪": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Snow on the river"}}}},
+    "雨に揺れる橋あかり": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bridge lights in the rain"}}}},
+    "今朝9時まで　最低 %@（%@ごろ）": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Through 9 AM · Low %1$@ around %2$@"}}}},
+    "今夜〜明朝　最低 %@（今夜%@ごろ）": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Overnight low %1$@ around %2$@ tonight"}}}},
+    "今夜〜明朝　最低 %@（明朝%@ごろ）": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Overnight low %1$@ around %2$@ tomorrow"}}}},
+    "%@は保存済み": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ is saved"}}}},
+    "%@をマイシティに追加": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add %@ to My Cities"}}}},
+    "前回確認した地点": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Last known location"}}}},
+    "現在地の予報": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Current location"}}}},
+    "都市の予報": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "City forecast"}}}},
+    "現在地を確認し直す": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Refresh current location"}}}},
+    "今いる場所を「自分の空」にします": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use your current location for My Sky."}}}},
+    "保存済みの天気": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved weather"}}}},
+    "保存済みの天気、%@、%@、%@、最高%@、最低%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved weather, %1$@, %2$@, %3$@, high %4$@, low %5$@"}}}},
+    "保存済みの天気、%@、%@、%@、今日の最高・最低気温は情報なし": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved weather, %1$@, %2$@, %3$@, today's high and low unavailable"}}}},
+    "取得した天気が古いため更新できません。端末の日時を確認し、しばらくしてからもう一度お試しください。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The weather data is too old to update. Check your device's date and time, then try again later."}}}},
+    "空玉は端末の日付で1日1個。予報が揃えば、天気を取り直したときに更新されます。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "One orb is saved per day on your device. Refreshing the weather can update it when today's forecast is complete."}}}},
+    "今日の予報が揃わないときは、空玉の記録を待ちます。すでに残した今日の空玉は、そのままです。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "If today's forecast is incomplete, the orb will wait. Any orb already saved for today stays as it is."}}}},
+    "一部の時間帯の予報がありません": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Some hourly forecasts are unavailable."}}}},
+    "昼夜を確認できない時間帯は表示していません": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Hours without day or night information are hidden."}}}},
+    "気温の情報なし": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Temperature unavailable"}}}},
+    "天気の時刻を確認してください": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check the weather data time"}}}},
+    "保存済みの天気の表示期限が切れました": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The saved weather is too old to display"}}}},
+    "更新して最新の天気を確認してください。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Refresh to see the latest weather."}}}},
+    "その日の空玉を初めて記録したのが日の出・日の入りの前後1時間なら、朝焼けや夕暮れが残ります": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "If the day's orb first forms within an hour of sunrise or sunset, it keeps the colors of dawn or dusk."}}}},
+    "その日の空が、空玉になる": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The day's sky becomes an orb"}}}},
+    "「自分の空」の天気と地点の今日の予報が揃うと、端末の日付で1日1個の空玉が残ります": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "When My Sky weather and its local forecast for today are available, one orb is saved for the day on your device."}}}},
+    "天気の時刻が合いません。端末の日時を確認して、しばらくしてからもう一度お試しください。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The weather data time doesn't match. Check your device's date and time, then try again later."}}}},
+    "アプリを開いて「自分の空」の天気を確認しましょう。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open the app and check the weather for My Sky."}}}},
+    "%@の降水確率は、端末時刻の7時から19時まで最大%lld%%。傘を持ってお出かけください。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In %1$@, the chance of rain is up to %2$lld%% from 7 AM to 7 PM in your device's time zone. Take an umbrella with you."}}}},
+    "%@の降水確率は、端末時刻の7時から19時まで最大%lld%%です。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In %1$@, the chance of rain is up to %2$lld%% from 7 AM to 7 PM in your device's time zone."}}}},
+    "%@の降水確率は、端末時刻の7時から19時まで最大%lld%%。よい一日を！": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In %1$@, the chance of rain is up to %2$lld%% from 7 AM to 7 PM in your device's time zone. Have a lovely day!"}}}},
+    "%@、一日の最大降水確率は情報なし": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@, daily maximum precipitation probability unavailable"}}}},
+    "%@、一日の最大降水確率%lldパーセント": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%1$@, daily maximum precipitation probability %2$lld percent"}}}},
+    "日の出": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sunrise"}}}},
+    "日の入り": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sunset"}}}},
+    "各空玉を保存した時の予報にもとづく記録です": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Based on forecasts when each orb was saved."}}}},
+    "この月の空玉": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Orbs in selected month"}}}},
+    "この月の空を共有": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Share selected month's sky"}}}},
+    "月の振り返り": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Monthly look-back"}}}},
+    "乾きやすそう": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Likely to dry well"}}}},
+    "外干しできそう": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Outdoor drying may work"}}}},
+    "乾きにくそう": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "May dry slowly"}}}},
+    "湿度が高めです": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Humidity is high"}}}},
+    "湿度が低めです": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Humidity is low"}}}},
+    "「自分の空」の当日の日別予報が揃った日に、1日1個ずつ残ります。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "One orb is saved per day when today’s daily forecast is available for My Sky."}}}},
+    "1日1個、当日の日別予報が揃った日の空がカレンダーに並んでいきます。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your calendar fills with one orb for each day that has a complete daily forecast."}}}},
+    "アプリで自分の空の当日の日別予報が揃ったとき、自動で記録されます。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An orb is recorded automatically when the app receives today’s complete daily forecast for My Sky."}}}},
+    "端末の日付で1日1個。同じ日に天気を取り直し、当日の日別予報が揃うと、その日の空玉が更新されます。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "One orb per device-calendar day. Refreshing updates today’s orb only when today’s daily forecast is complete."}}}},
+    "空玉は日別予報待ち": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Orb waiting for daily forecast"}}}},
+    "今日の日別予報が不足しているため、保存済みの今日の空玉をそのまま残しています。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Today’s daily forecast is incomplete. Your existing orb for today is kept unchanged."}}}},
+    "今日の日別予報が不足しているため、今日の空玉はまだ記録されず、連続日数もまだ増えません。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Today’s daily forecast is incomplete. Today’s orb has not been recorded, and your streak has not increased yet."}}}},
+    "現在気温を最高・最低気温の代わりには使いません。次回の通常の天気取得で日別予報が揃えば、空玉を記録します。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "We do not use the current temperature in place of daily highs and lows. The orb will be recorded if the daily forecast is complete on the next regular weather fetch."}}}},
+    "日別予報が不足すると空玉は記録待ちになります。保存済みの今日の空玉は保持し、未記録なら空玉も連続日数も増やしません。現在気温で最高・最低を代用せず、次回の通常取得で揃えば記録します。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An incomplete daily forecast leaves the orb waiting. Today’s existing orb is kept; if none is recorded, neither the orb count nor streak increases. Current temperature is not used for daily highs and lows. Recording resumes if the forecast is complete on the next regular fetch."}}}},
+    "気圧は高めです": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Pressure is on the high side" } } } },
+    "気圧は低めです": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Pressure is on the low side" } } } },
+    "地点を設定": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Set a location" } } } },
+    "都市を選ぶか、現在地を設定してください。": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Choose a city or set your current location." } } } },
+    "地点を保存できません": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Couldn't save places" } } } },
+    "保存済みの地点を読み込めません。データを守るため、変更しませんでした。": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Couldn't read your saved places. No changes were made." } } } },
+    "地点一覧が更新されました。内容を確認して、もう一度お試しください。": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Your places changed. Check the list and try again." } } } },
+    "地点を保存できませんでした。もう一度お試しください。": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Couldn't save the place. Please try again." } } } },
+    "天気の対象日時\n%@": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Weather data time\n%@" } } } },
+    "天気の対象日時: %@": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Weather data time: %@" } } } },
+    "予報の記録です。今の天気と異なることがあります。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "A record based on forecast data. It may differ from the current weather." } } }
+    },
+    "記録時の時間帯：%@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Recorded during: %@" } } }
+    },
+    "現在の時間帯、%@、%@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Current hour, %1$@, %2$@" } } }
+    },
+    "気温・天気は各時刻、降水確率はその時刻から1時間の予報です。「今」は現在の時間帯を示します。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Temperature and conditions are for each listed time. Precipitation probability covers the hour starting then. “Now” means the current clock hour." } } }
+    },
+    "%@、表示時刻から1時間の降水確率は情報なし": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%@, precipitation probability for the following hour unavailable" } } }
+    },
+    "%@、表示時刻から1時間の降水確率%lldパーセント": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%1$@, %2$lld percent chance of precipitation for the following hour" } } }
+    },
+    "明日 %@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Tomorrow %@" } } }
+    },
+    "ピークは%@〜%@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Peak: %1$@ to %2$@" } } }
+    },
+    "最初のピークは%@〜%@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "First peak: %1$@ to %2$@" } } }
+    },
+    "10時間を通して同じ確率": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Same chance throughout the next 10 hours" } } }
+    },
+    "空玉を7日連続で集めると、7日目の玉は水晶になります。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Collect a sky orb seven days in a row and your seventh orb will be crystal." } } }
+    },
+    "雷雨の日や満月の夜にも、水晶の空玉に出会えます。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "You can also find a crystal orb on days with thunderstorms or on nights with a full moon." } } }
+    },
+    "この地点周辺の保存済みの天気": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Saved weather for this area" } } }
+    },
+    "今後10時間の最大降水確率": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Highest hourly precipitation chance in the next 10 hours" } } }
+    },
+    "今後10時間の最大降水確率%lldパーセント、%@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Highest hourly precipitation chance in the next 10 hours: %1$lld percent. %2$@" } } }
+    },
+    "傘の携帯をおすすめ": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Consider taking an umbrella" } } }
+    },
+    "今後14時間の降水予報と取得した湿度・風から算出": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Based on precipitation forecasts for the next 14 hours, plus the retrieved humidity and wind data" } } }
+    },
+    "洗濯指数%lld点、今後14時間の降水予報と取得した湿度・風から算出、%@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Laundry index %1$lld. Based on precipitation forecasts for the next 14 hours, plus the retrieved humidity and wind data. %2$@" } } }
+    },
+    "湿度、情報なし": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Humidity unavailable" } } }
+    },
+    "降水確率、情報なし": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Chance of precipitation unavailable" } } }
+    },
+    "降水確率%lldパーセント": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%lld percent chance of precipitation" } } }
+    },
+    "雨の通知は、30分より先、12時間より前に始まる、降水確率50%以上の時間帯の約30分前に届きます。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Rain alerts arrive about 30 minutes before a period with a 50% or higher chance of precipitation, when it starts more than 30 minutes but less than 12 hours from now." } } }
+    },
+    "傘予報は、予報が揃っていれば朝7時に届きます。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "The umbrella forecast arrives at 7 AM when enough forecast data is available." } } }
+    },
+    "連続3日以上の記録が途切れそうな日の夜8時に、リマインドが届きます。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "A streak reminder arrives at 8 PM when a streak of three or more days is about to end." } } }
+    },
+    "バックグラウンドでも更新を試みますが、時刻は端末の状態に左右されます。ときどきアプリを開いて最新の予報をご確認ください。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Background updates depend on your device's conditions. Open the app occasionally to check the latest forecast." } } }
+    },
+    "☔️ まもなく降水の可能性": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "☔️ Precipitation possible soon" } } }
+    },
+    "%@では%@〜%@の降水確率は%lld%%です。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%1$@: %4$lld%% chance of precipitation from %2$@ to %3$@." } } }
+    },
+    "雨の通知は降水確率50%以上の時間帯の約30分前、傘予報は毎朝7時、リマインドは連続3日以上の記録が途切れそうな夜8時に届きます。アプリを開いていない間もバックグラウンドで予報を取り直し、最新の内容に合わせて通知します。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Rain alerts arrive about 30 minutes before a period with a 50% or higher chance of precipitation. Umbrella forecasts arrive at 7 AM, and streak reminders at 8 PM when a streak of three or more days is about to end. The forecast refreshes in the background so alerts can stay current while the app is closed." } } }
+    },
+    "一部の日の予報を表示できません": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Some days of the forecast are unavailable." } } }
+    },
+    "開始: %@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Start: %@" } } }
+    },
+    "終了: %@": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "End: %@" } } }
+    },
     "今日の空を、ひと玉に": {
       "localizations": { "en": { "stringUnit": { "state": "translated", "value": "A little piece of today's sky." } } }
+    },
+    "降水確率の見方": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "How to read the percentages" } } }
+    },
+    "雨や雪の確率　最大%lld%%": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Up to %lld%% chance of rain or snow" } } }
+    },
+    "雨や雪の確率　情報なし": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Chance of rain or snow unavailable" } } }
+    },
+    "「最大」は、その日でいちばん雨や雪が降りやすい時間帯の確率です。日本周辺では、天気マークと降水確率に異なる予報モデルを使うことがあり、晴れのマークでも高い値が出ることがあります。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "“Up to” is the highest hourly chance of rain or snow that day. In and around Japan, the weather symbol and the percentage can come from different forecast models. A clear sky symbol can appear alongside a high chance of precipitation." } } }
     },
     "— 降水確率の情報なし": {
       "localizations": {
@@ -84,12 +288,12 @@
         }
       }
     },
-    "天気データの時刻: %@": {
+    "天気の取得日時: %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weather data time: %@"
+            "value": "Weather retrieved: %@"
           }
         }
       }
@@ -170,36 +374,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Search “Soradama” on the App Store · %@"
-          }
-        }
-      }
-    },
-    "クリスマスの空玉は12月25日まで": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Christmas orbs through December 25"
-          }
-        }
-      }
-    },
-    "自分の空の天気を取得できた日は、その日の空玉に小さなオーナメントが付きます。下に引くと、もう一度取得できます。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On days the app fetches weather for My Sky, that day's orb gets a small ornament. Pull down to fetch again."
-          }
-        }
-      }
-    },
-    "クリスマスの空玉・12月25日まで": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Christmas orb · through December 25"
           }
         }
       }
@@ -1776,6 +1950,12 @@
         }
       }
     },
+    "空玉の一部がバックアップ形式に対応していないため、作成できませんでした。記録は変更されていません。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Some orbs aren't supported by the backup format, so the backup couldn't be created. Your records haven't changed." } } }
+    },
+    "バックアップまたは現在の空玉に、復元できないデータがあります。記録は変更されていません。": {
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "The backup or your current orbs contain data that can't be restored. Your records haven't changed." } } }
+    },
     "バックアップの内容が正しくありません。": {
       "localizations": {
         "en": {
@@ -1926,12 +2106,12 @@
         }
       }
     },
-    "モバイルデータ通信が使えない設定になっています。設定をご確認ください。": {
+    "モバイルデータ通信を利用できません。通信設定をご確認ください。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cellular data is turned off for this app. Please check Settings."
+            "value": "Cellular data isn't available. Check your network settings."
           }
         }
       }
@@ -1982,6 +2162,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't build the request."
+          }
+        }
+      }
+    },
+    "雨雲の実況を取得できませんでした": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load observed rain clouds"
+          }
+        }
+      }
+    },
+    "雨雲の予測を取得できませんでした": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load the rain cloud forecast"
           }
         }
       }
@@ -2743,6 +2943,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Shosho (heat subsides)"
+          }
+        }
+      }
+    },
+    "出典: 気象庁（一部画像を加工）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: JMA (adapted images)"
           }
         }
       }
@@ -4770,6 +4980,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Better to dry indoors"
+          }
+        }
+      }
+    },
+    "現在地を設定することもできます": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can also set your current location."
           }
         }
       }

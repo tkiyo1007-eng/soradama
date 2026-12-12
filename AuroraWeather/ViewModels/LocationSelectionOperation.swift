@@ -6,6 +6,7 @@ import Foundation
 enum LocationSelectionOperation {
     static func perform(
         resolve: () async throws -> SavedPlace,
+        shouldCommit: () -> Bool = { true },
         commit: (SavedPlace) -> Void,
         reportError: (Error) -> Void
     ) async -> Bool {
@@ -15,6 +16,7 @@ enum LocationSelectionOperation {
             // CLLocation/Geocoderなど、取消後も返答する処理の結果も保存しない。
             // この確認とcommitの間にはawaitを挟まない。
             try Task.checkCancellation()
+            guard shouldCommit() else { return false }
             commit(place)
             return true
         } catch {

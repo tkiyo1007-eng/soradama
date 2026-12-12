@@ -203,6 +203,7 @@ private struct WallpaperComposition: View {
                 isDay: weather.isDay,
                 sunrise: weather.displaySunrise,
                 sunset: weather.displaySunset,
+                timeZone: weather.timeZone,
                 staticTime: staticTime
             )
 

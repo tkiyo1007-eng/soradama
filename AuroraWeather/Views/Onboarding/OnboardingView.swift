@@ -80,8 +80,8 @@ struct OnboardingView: View {
         case 0:
             pageView(
                 orbKind: .clear,
-                title: "天気を取得できた日が、空玉になる",
-                message: "「自分の空」の天気を取得できたとき、端末の日付で1日1個の空玉が残ります",
+                title: "その日の空が、空玉になる",
+                message: "「自分の空」の天気と地点の今日の予報が揃うと、端末の日付で1日1個の空玉が残ります",
                 scrollable: scrollable
             )
         case 1:

@@ -30,6 +30,45 @@ private enum DateFormatterCache {
     }
 }
 
+/// 同じ現地時刻が夏時間の切替で繰り返されたときだけ、UTCとの差を添える。
+enum ForecastTimeLabels {
+    /// 保存済みの天気など、日をまたぐデータの対象日時を地点の時刻で示す。
+    static func dateTime(_ date: Date, in timeZone: TimeZone, locale: Locale) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("yMMMdjmm")
+        return formatter.string(from: date)
+    }
+
+    static func time(_ date: Date, in timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar.component(.minute, from: date) == 0
+            ? date.hourLabel(in: timeZone) : date.timeLabel(in: timeZone)
+    }
+
+    static func repeatedTimeOffset(_ date: Date, among dates: [Date], in timeZone: TimeZone) -> String? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute]
+        let local = calendar.dateComponents(components, from: date)
+        let offset = timeZone.secondsFromGMT(for: date)
+        guard dates.contains(where: {
+            $0 != date && calendar.dateComponents(components, from: $0) == local
+                && timeZone.secondsFromGMT(for: $0) != offset
+        }) else { return nil }
+        let absolute = abs(offset)
+        let sign = offset < 0 ? "-" : "+"
+        let hours = absolute / 3600
+        let minutes = (absolute % 3600) / 60
+        let seconds = absolute % 60
+        if seconds != 0 { return String(format: "UTC%@%d:%02d:%02d", sign, hours, minutes, seconds) }
+        if minutes != 0 { return String(format: "UTC%@%d:%02d", sign, hours, minutes) }
+        return "UTC\(sign)\(hours)"
+    }
+}
+
 extension Date {
     /// 指定タイムゾーンでの時刻表示(日本語なら "15時"、英語なら "3 PM")
     func hourLabel(in timeZone: TimeZone) -> String {

@@ -46,7 +46,7 @@ struct DataAttributionTests {
             "雨雲レーダー（日本周辺）", "アプリ内での加工",
             "空玉では提供データを単位換算し、グラフ・各種指標・空玉として表示しています。提供元による推奨を示すものではありません。",
             "気象庁の高解像度降水ナウキャストを地図に重ねて表示しています。",
-            "表示のため、空玉が一部の画像を分割・加工しています。",
+            "表示のため、空玉が一部の画像を分割・加工しています。", "出典: 気象庁（一部画像を加工）",
         ]
         for key in keys {
             let translation = bundle.localizedString(forKey: key, value: "__missing__", table: nil)

@@ -46,8 +46,8 @@ struct ForecastResponse: Decodable {
 
     struct Hourly: Decodable {
         let time: [Double]
-        let temperature: [Double]
-        let weatherCode: [Int]
+        let temperature: [Double?]
+        let weatherCode: [Int?]
         let precipitationProbability: [Double?]?
         let uvIndex: [Double?]?
         let visibility: [Double?]?
@@ -64,11 +64,11 @@ struct ForecastResponse: Decodable {
 
     struct Daily: Decodable {
         let time: [Double]
-        let weatherCode: [Int]
-        let temperatureMax: [Double]
-        let temperatureMin: [Double]
-        let sunrise: [Double]
-        let sunset: [Double]
+        let weatherCode: [Int?]
+        let temperatureMax: [Double?]
+        let temperatureMin: [Double?]
+        let sunrise: [Double?]
+        let sunset: [Double?]
         let precipitationProbabilityMax: [Double?]?
 
         enum CodingKeys: String, CodingKey {
@@ -104,6 +104,52 @@ enum PrecipitationProbability {
         guard let value, value.isFinite, (0...100).contains(value) else { return nil }
         return value
     }
+
+    static func displayedInteger(_ value: Double?) -> Int? {
+        valid(value).map { Int($0.rounded()) }
+    }
+
+    /// 指定時刻からの1時間は、その1時間後のタイムスタンプの確率に対応する。
+    static func starting(at date: Date, in hours: [HourForecast]) -> Double? {
+        let end = date.addingTimeInterval(3600)
+        // Duplicate timestamps are ambiguous, including when one is missing.
+        // Do not silently choose the first value as the hourly forecast.
+        let matches = hours.filter { $0.date == end }
+        guard matches.count == 1 else { return nil }
+        return valid(matches[0].precipitationProbability)
+    }
+
+    /// 各値はタイムスタンプ直前の1時間。対象期間と重なる予報を時刻順に返す。
+    static func overlapping(hours: [HourForecast], from start: Date, until end: Date) -> [HourForecast] {
+        guard end > start else { return [] }
+        return hours.filter { $0.date > start && $0.date.addingTimeInterval(-3600) < end }
+            .sorted { $0.date < $1.date }
+    }
+
+    static func completeMaximum(hours: [HourForecast], from start: Date, until end: Date) -> Double? {
+        peak(hours: hours, from: start, until: end)?.probability
+    }
+
+    struct Peak {
+        let probability: Double
+        let firstInterval: DateInterval
+        let occursAgain: Bool
+    }
+
+    static func peak(hours: [HourForecast], from start: Date, until end: Date) -> Peak? {
+        let window = overlapping(hours: hours, from: start, until: end)
+        guard let first = window.first, let last = window.last,
+              first.date.addingTimeInterval(-3600) <= start, last.date >= end,
+              zip(window, window.dropFirst()).allSatisfy({ $0.1.date.timeIntervalSince($0.0.date) == 3600 })
+        else { return nil }
+        let values = window.compactMap { valid($0.precipitationProbability) }
+        guard values.count == window.count, let maximum = values.max(),
+              let firstIndex = values.firstIndex(of: maximum) else { return nil }
+        let afterPeak = values[firstIndex...].firstIndex { $0 != maximum } ?? values.endIndex
+        let interval = DateInterval(start: max(start, window[firstIndex].date.addingTimeInterval(-3600)),
+                                    end: min(end, window[afterPeak - 1].date))
+        return Peak(probability: maximum, firstInterval: interval, occursAgain: values[afterPeak...].contains(maximum))
+    }
 }
 
 struct HourForecast: Identifiable, Codable {
@@ -113,6 +159,27 @@ struct HourForecast: Identifiable, Codable {
     let kind: WeatherKind
     let isDay: Bool
     let precipitationProbability: Double?
+    /// nil in older caches: their day/night value cannot be verified.
+    let daylightKnown: Bool?
+
+    init(id: Int, date: Date, temperature: Double, kind: WeatherKind, isDay: Bool,
+         precipitationProbability: Double?, daylightKnown: Bool? = true) {
+        self.id = id
+        self.date = date
+        self.temperature = temperature
+        self.kind = kind
+        self.isDay = isDay
+        self.precipitationProbability = precipitationProbability
+        self.daylightKnown = daylightKnown
+    }
+
+    var hasKnownDaylight: Bool { daylightKnown == true }
+
+    /// 保存済みデータも表示時に順序を揃え、同時刻の曖昧な予報は選ばない。
+    static func orderedUnique(_ hours: [HourForecast]) -> [HourForecast] {
+        let counts = Dictionary(hours.map { ($0.date, 1) }, uniquingKeysWith: +)
+        return hours.filter { counts[$0.date] == 1 }.sorted { $0.date < $1.date }
+    }
 }
 
 struct DayForecast: Identifiable, Codable {
@@ -122,6 +189,15 @@ struct DayForecast: Identifiable, Codable {
     let tempMax: Double
     let tempMin: Double
     let precipitationProbability: Double?
+
+    /// 不正な最高・最低を正常な予報として表示しない。保存値は変更しない。
+    var hasValidTemperatureRange: Bool {
+        func displayable(_ value: Double) -> Bool {
+            value.isFinite && Int(exactly: value.rounded()) != nil
+                && Int(exactly: UnitSystem.fahrenheit.convert(value).rounded()) != nil
+        }
+        return displayable(tempMax) && displayable(tempMin) && tempMin <= tempMax
+    }
 }
 
 /// オフラインキャッシュのため Codable。タイムゾーンは識別子文字列で保持する。
@@ -156,11 +232,34 @@ struct WeatherBundle: Codable {
     let hours: [HourForecast]
     let days: [DayForecast]
 
+    /// 画面用の時間列より後にある、次の朝の傘通知用の予報。保存・共有はしない。
+    var additionalMorningHours: [HourForecast] = []
+
+    // 現在の予報のうち、描画で雨脚を変えられる場合のみ。保存・共有形式は維持する。
+    enum RainIntensity {
+        case light, heavy
+        init?(code: Int) {
+            switch code {
+            case 61, 80: self = .light
+            case 65, 82: self = .heavy
+            default: return nil
+            }
+        }
+    }
+    var rainIntensity: RainIntensity?
+
+    private enum CodingKeys: String, CodingKey {
+        case fetchedAt, timeZoneID, temperature, apparentTemperature, kind, isDay, humidity
+        case windSpeed, windDirection, pressure, uvIndex, visibility, sunrise, sunset, hours, days
+    }
+
     /// キャッシュが日をまたいでも「昨日」を今日として扱わない。
     func dayForecast(for date: Date = .now) -> DayForecast? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        return days.first { calendar.isDate($0.date, inSameDayAs: date) }
+        let matching = days.filter { calendar.isDate($0.date, inSameDayAs: date) }
+        guard matching.count == 1, matching[0].hasValidTemperatureRange else { return nil }
+        return matching[0]
     }
 
     /// 現在時刻から表示可能な時間別予報。時刻境界のずれを30分だけ許容する。
@@ -169,15 +268,34 @@ struct WeatherBundle: Codable {
         return hours.filter { $0.date >= cutoff }
     }
 
+    /// 現在の時間帯を除き、次の時間帯から表示する予報。
+    func futureHourForecasts(from date: Date = .now, limit: Int = 6) -> [HourForecast] {
+        guard limit > 0 else { return [] }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let nextHour = calendar.dateInterval(of: .hour, for: date)?.end else { return [] }
+        return Array(HourForecast.orderedUnique(hours).lazy.filter { $0.date >= nextHour }.prefix(limit))
+    }
+
+    /// ウィジェットは次の時間帯から、ひとつおきに最大4件を表示する。
+    func widgetHourForecasts(from date: Date) -> [HourForecast] {
+        futureHourForecasts(from: date, limit: 8).enumerated()
+            .filter { $0.offset.isMultiple(of: 2) }
+            .map(\.element)
+    }
+
     /// 現地タイムゾーンの今日以降だけを返し、日跨ぎキャッシュの昨日を除く。
     func upcomingDays(from date: Date = .now) -> [DayForecast] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let startOfToday = calendar.startOfDay(for: date)
-        return days.filter { $0.date >= startOfToday }
+        return days.filter { day in
+            day.hasValidTemperatureRange && day.date >= startOfToday
+                && days.lazy.filter { calendar.isDate($0.date, inSameDayAs: day.date) }.prefix(2).count == 1
+        }.sorted { $0.date < $1.date }
     }
 
-    var todayMax: Double { dayForecast()?.tempMax ?? temperature }
+    var todayMax: Double? { dayForecast()?.tempMax }
 
 
     /// 直近 N 時間以内の最大降水確率。傘指数・洗濯指数のように「今から数時間」を
@@ -186,7 +304,9 @@ struct WeatherBundle: Codable {
     func maxPrecipitationProbability(withinHours limit: Int, now: Date = .now) -> Double? {
         guard limit > 0 else { return nil }
         let end = now.addingTimeInterval(Double(limit) * 3600)
-        let relevant = upcomingHours(from: now).filter { $0.date < end }.prefix(limit)
+        // A duplicated timestamp is ambiguous, including a valid/missing pair.
+        let uniqueHours = HourForecast.orderedUnique(hours)
+        let relevant = PrecipitationProbability.overlapping(hours: uniqueHours, from: now, until: end)
             .compactMap { PrecipitationProbability.valid($0.precipitationProbability) }
         return relevant.max()
     }
@@ -194,14 +314,9 @@ struct WeatherBundle: Codable {
     /// 判断対象の時間別予報が連続し、すべて有効な確率を持つか。
     func hasCompletePrecipitationForecast(withinHours limit: Int, now: Date = .now) -> Bool {
         guard limit > 0 else { return false }
-        let window = Array(upcomingHours(from: now).prefix(limit))
-        guard window.count == limit, let first = window.first,
-              first.date <= now.addingTimeInterval(3600),
-              zip(window, window.dropFirst()).allSatisfy({ $0.1.date.timeIntervalSince($0.0.date) == 3600 })
-        else { return false }
-        return window.allSatisfy { PrecipitationProbability.valid($0.precipitationProbability) != nil }
+        return PrecipitationProbability.completeMaximum(hours: hours, from: now, until: now.addingTimeInterval(Double(limit) * 3600)) != nil
     }
-    var todayMin: Double { dayForecast()?.tempMin ?? temperature }
+    var todayMin: Double? { dayForecast()?.tempMin }
 }
 
 // MARK: - 保存地点・設定
@@ -254,6 +369,19 @@ enum UnitSystem: String, Codable, CaseIterable, Identifiable {
 
     func convert(_ celsius: Double) -> Double {
         self == .celsius ? celsius : celsius * 9 / 5 + 32
+    }
+
+    /// 保存済みデータを含め、整数で表せない値は表示不能として扱う。
+    func roundedTemperature(_ celsius: Double?) -> Int? {
+        guard let celsius else { return nil }
+        let value = convert(celsius)
+        guard value.isFinite else { return nil }
+        return Int(exactly: value.rounded())
+    }
+
+    func degrees(_ celsius: Double?) -> String {
+        guard let value = roundedTemperature(celsius) else { return "--°" }
+        return "\(value)°"
     }
 
     // MARK: 風速

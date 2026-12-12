@@ -14,6 +14,7 @@ struct SkyBackground: View {
     /// 朝焼け・夕焼けを含む連続的な空の色になる。
     var sunrise: Date?
     var sunset: Date?
+    var timeZone: TimeZone = .current
     /// 静止画として描く場合の固定時刻。壁紙の書き出しのように
     /// `ImageRenderer` で描画する場面では、`TimelineView` の中身が
     /// 描かれないため、この値を渡してアニメーションなしで構成する。
@@ -31,7 +32,8 @@ struct SkyBackground: View {
 
     /// 日の出・日の入りが分かる場合は時刻連動の色、分からない場合は従来の昼夜2段階
     private var colors: [Color] {
-        if let sunrise, let sunset {
+        if let sunrise, let sunset,
+           SunArcView.canShowDaylightProgress(sunrise: sunrise, sunset: sunset, now: now, timeZone: timeZone) {
             return kind.skyColors(at: now, sunrise: sunrise, sunset: sunset)
         }
         return kind.skyColors(isDay: isDay)

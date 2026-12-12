@@ -10,6 +10,8 @@ struct RadarSheet: View {
     let place: SavedPlace
     /// 地点のタイムゾーン(コマの時刻表示に使う。端末TZだと海外都市でズレる)
     var timeZone: TimeZone = .current
+    var isDay = false
+    var fetchFrames: () async throws -> RadarService.Frames = { try await RadarService().fetchFrames() }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -17,6 +19,9 @@ struct RadarSheet: View {
     @State private var frameIndex = 0
     @State private var isPlaying = false
     @State private var loadFailed = false
+    @State private var isLoading = false
+    @State private var missingObservation = false
+    @State private var missingForecast = false
     @State private var tileFailures = RadarTileFailures()
 
     private var currentFrame: RadarFrame? {
@@ -36,8 +41,7 @@ struct RadarSheet: View {
 
     private var radarMap: some View {
         RadarMapView(
-                latitude: place.latitude,
-                longitude: place.longitude,
+                place: place,
                 frame: currentFrame,
                 onOverlayChange: { frameID, generation in
                     tileFailures.begin(frameID: frameID, generation: generation)
@@ -81,17 +85,35 @@ struct RadarSheet: View {
 
     @ViewBuilder private var radarSource: some View {
         if isCovered {
-            Link("出典: 気象庁", destination: DataAttribution.jmaRadar)
-                .accessibilityLabel(Text("出典: 気象庁 高解像度降水ナウキャスト"))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            Link(destination: DataAttribution.jmaRadar) {
+                Text("出典: 気象庁（一部画像を加工）")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("出典: 気象庁 高解像度降水ナウキャスト"))
+            .accessibilityHint(Text("表示のため、空玉が一部の画像を分割・加工しています。"))
+            .padding(.horizontal, 12)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    private var radarHeader: some View {
+        VStack(spacing: 0) {
+            Text("選択地点：\(place.name)")
+                .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .accessibilityIdentifier("radar.selectedPlace")
+            radarSource
         }
+        .background(.background)
     }
 
     var body: some View {
@@ -101,8 +123,13 @@ struct RadarSheet: View {
                     GeometryReader { geometry in
                         ScrollView {
                             VStack(spacing: 0) {
-                                radarSource
-                                radarMap.frame(height: max(300, geometry.size.height * 0.58))
+                                radarHeader
+                                radarMap
+                                    .frame(height: max(300, geometry.size.height * 0.58))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    // 地図が画面下まで届くときも、左右から操作欄まで縦にスクロールできる。
+                                    .padding(.horizontal, 24)
+                                    .background(.background)
                                 radarBottom
                             }
                         }
@@ -110,7 +137,7 @@ struct RadarSheet: View {
                 } else {
                     radarMap
                         .safeAreaInset(edge: .bottom, spacing: 0) { radarBottom }
-                        .safeAreaInset(edge: .top, spacing: 0) { radarSource }
+                        .safeAreaInset(edge: .top, spacing: 0) { radarHeader }
                 }
             }
             .navigationTitle("雨雲レーダー")
@@ -121,6 +148,8 @@ struct RadarSheet: View {
                 }
             }
         }
+        .tint(isDay ? DaylightPalette.accent : .accentColor)
+        .environment(\.colorScheme, isDay ? .light : .dark)
         .task { await load() }
         .task(id: isPlaying) {
             guard isPlaying else { return }
@@ -135,6 +164,19 @@ struct RadarSheet: View {
 
     private var controls: some View {
         VStack(spacing: 10) {
+            if missingObservation {
+                Text("雨雲の実況を取得できませんでした")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            if missingForecast {
+                Text("雨雲の予測を取得できませんでした")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            if missingObservation || missingForecast {
+                Button("再試行") { Task { await load() } }
+                    .buttonStyle(.bordered)
+                    .disabled(isLoading)
+            }
             if let frame = currentFrame {
                 VStack(spacing: 4) {
                     Text(frame.date.yearMonthDayLabel(in: timeZone))
@@ -154,21 +196,21 @@ struct RadarSheet: View {
                     }
                 }
             }
-            HStack(spacing: 14) {
-                Button {
-                    isPlaying.toggle()
-                    Haptics.selection()
-                } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .background(.thinMaterial, in: Circle())
-                }
-                .accessibilityLabel(Text(isPlaying
-                    ? String(localized: "一時停止")
-                    : String(localized: "再生")))
+            if frames.count > 1 {
+                HStack(spacing: 14) {
+                    Button {
+                        isPlaying.toggle()
+                        Haptics.selection()
+                    } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .background(.thinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel(Text(isPlaying
+                        ? String(localized: "一時停止")
+                        : String(localized: "再生")))
 
-                if frames.count > 1 {
                     Slider(
                         value: Binding(
                             get: { Double(frameIndex) },
@@ -239,15 +281,23 @@ struct RadarSheet: View {
     }
 
     private func load() async {
-        guard isCovered else { return }
+        guard isCovered, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
         do {
-            frames = try await RadarService().fetchFrames()
-            // まれに空配列が正常応答として返ることがあり、その場合スピナーが
-            // 永久に消えないため失敗として扱う
-            if frames.isEmpty { loadFailed = true }
+            let result = try await fetchFrames()
+            frames = result.items
+            if frames.count < 2 { isPlaying = false }
+            missingObservation = result.missingObservation
+            missingForecast = result.missingForecast
+            loadFailed = false
             // 最新の実況フレームから開始
             frameIndex = max(frames.lastIndex(where: { !$0.isForecast }) ?? 0, 0)
         } catch {
+            // 以前のコマを残すと、日時の表示が消えた地図に古い雨雲だけが残る。
+            frames = []
+            frameIndex = 0
+            isPlaying = false
             loadFailed = true
         }
     }
@@ -446,8 +496,7 @@ final class JMANowcastTileOverlay: MKTileOverlay {
 }
 
 struct RadarMapView: UIViewRepresentable {
-    let latitude: Double
-    let longitude: Double
+    let place: SavedPlace
     let frame: RadarFrame?
     let onOverlayChange: (String?, UUID) -> Void
     let onTileResult: (String, UUID, RadarTileKey, Bool) -> Void
@@ -455,26 +504,31 @@ struct RadarMapView: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.overrideUserInterfaceStyle = .dark
         map.pointOfInterestFilter = .excludingAll
         map.showsCompass = false
+        let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
         map.region = MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+            center: coordinate,
             span: MKCoordinateSpan(latitudeDelta: 2.4, longitudeDelta: 2.4)
         )
 
         let pin = MKPointAnnotation()
-        pin.coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        pin.coordinate = coordinate
+        pin.title = place.name
         map.addAnnotation(pin)
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
-        context.coordinator.onOverlayChange = onOverlayChange
-        context.coordinator.onTileResult = onTileResult
-        guard context.coordinator.currentFrameID != frame?.id else { return }
-        context.coordinator.currentFrameID = frame?.id
-        let coordinator = context.coordinator
+        map.overrideUserInterfaceStyle = context.environment.colorScheme == .light ? .light : .dark
+        updateOverlay(on: map, coordinator: context.coordinator)
+    }
+
+    func updateOverlay(on map: MKMapView, coordinator: Coordinator) {
+        coordinator.onOverlayChange = onOverlayChange
+        coordinator.onTileResult = onTileResult
+        guard coordinator.currentFrameID != frame?.id else { return }
+        coordinator.currentFrameID = frame?.id
         let generation = UUID()
         coordinator.generation = generation
         let newFrameID = frame?.id

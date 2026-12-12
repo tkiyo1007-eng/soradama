@@ -57,7 +57,7 @@ enum BackgroundRefresh {
     }
 
     /// `handle` が iOS へ実処理の成否を返せるよう、更新結果を Bool で返す本体。
-    private static func performRefreshAndReschedule() async -> Bool {
+    @MainActor private static func performRefreshAndReschedule() async -> Bool {
         let defaults = UserDefaults.standard
         let rainEnabled = defaults.bool(forKey: "aurora.rainAlerts")
         let morningEnabled = defaults.bool(forKey: "aurora.morningAlerts")
@@ -74,13 +74,18 @@ enum BackgroundRefresh {
             return false
         }
         guard !Task.isCancelled else { return false }
+        // 取得中にホームが変わった場合、古い地点の予報で通知を入れ替えない。
+        let currentPlace = SharedStore.lastPlace()
+        guard currentPlace.latitude == place.latitude,
+              currentPlace.longitude == place.longitude,
+              currentPlace.isCurrentLocation == place.isCurrentLocation else { return false }
 
         let notifications = NotificationService()
-        if rainEnabled {
-            notifications.scheduleRainAlert(for: bundle, placeName: place.name)
+        if rainEnabled && defaults.bool(forKey: "aurora.rainAlerts") {
+            notifications.scheduleRainAlert(for: bundle, placeName: currentPlace.name)
         }
-        if morningEnabled {
-            notifications.scheduleMorningUmbrella(for: bundle, placeName: place.name)
+        if morningEnabled && defaults.bool(forKey: "aurora.morningAlerts") {
+            notifications.scheduleMorningUmbrella(for: bundle, placeName: currentPlace.name)
         }
         // 取れたてのデータでウィジェットも更新しておく
         WidgetCenter.shared.reloadAllTimelines()

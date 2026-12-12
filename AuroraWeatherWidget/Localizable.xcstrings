@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "予報": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Forecast" } } } },
+    "保存済み予報": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Saved forecast" } } } },
+    "取得した天気が古いため更新できません。端末の日時を確認し、しばらくしてからもう一度お試しください。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The weather data is too old to update. Check your device's date and time, then try again later."}}}},
+    "時間別の一部を表示できません": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Some hourly forecasts unavailable"}}}},
+    "地点を設定": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Set a location" } } } },
+    "天気の対象日時": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Weather data time" } } } },
     "データの出典と利用条件": {
       "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Data Sources and Terms" } } }
     },
@@ -426,12 +432,12 @@
         }
       }
     },
-    "今日の空玉はまだありません。アプリを開くと記録されます": {
+    "今日の空玉はまだありません。アプリで今日の日別予報が揃うと記録されます": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No orb today yet. Open the app and it will be recorded."
+            "value": "No orb today yet. It will be recorded when today's daily forecast is available in the app."
           }
         }
       }
@@ -452,6 +458,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved"
+          }
+        }
+      }
+    },
+    "天気の取得日時": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weather retrieved"
           }
         }
       }

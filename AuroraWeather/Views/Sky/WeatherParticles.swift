@@ -1,94 +1,126 @@
 import SwiftUI
 
-/// 雨・霧雨・雪のパーティクルを Canvas で描画する。
-/// 各パーティクルの軌道は時刻の純関数として計算するため、状態を持たず軽量。
+/// Only the photo area receives precipitation. Particles at three depths share
+/// one drawing clock. A fixed phase is also used by static wallpaper exports.
 struct WeatherParticles: View {
     let kind: ParticleKind
-    /// 時刻を固定して静止画として描くためのフレーム時刻。
-    /// `ImageRenderer` は `TimelineView` の中身を描画できないため、
-    /// 壁紙の書き出しなど静止画が必要な場面ではこの値を渡して使う。
     var staticTime: TimeInterval?
+    var snowCount = 80
+    var rainIntensity: WeatherBundle.RainIntensity?
+    var wind = 0.0
+    var lens: CGRect?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.skyMotionAllowed) private var allowed
+    @Environment(\.skyMotionLimited) private var limited
+    @Environment(\.scenePhase) private var phase
+
+    static func horizontalDrift(speed: Double, direction: Double) -> Double {
+        guard speed.isFinite, speed > 0, direction.isFinite else { return 0 }
+        // The wind direction is where the wind comes FROM, in degrees.
+        let across = -sin(direction.truncatingRemainder(dividingBy: 360) * .pi / 180)
+        return min(speed, 12) / 12 * across
+    }
 
     var body: some View {
-        if kind == .none {
-            EmptyView()
-        } else if let staticTime {
-            Canvas { context, size in
-                draw(context: &context, size: size, time: staticTime)
-            }
-            .allowsHitTesting(false)
-        } else {
-            // 上限なしだと ProMotion 機で120fpsまで回りバッテリーを消耗するため30fpsに制限
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-                Canvas { context, size in
-                    draw(context: &context, size: size, time: timeline.date.timeIntervalSinceReferenceDate)
+        Group {
+            if kind == .none {
+                EmptyView()
+            } else if let staticTime {
+                drawing(time: staticTime)
+            } else if reduced || !allowed || phase != .active {
+                drawing(time: 0)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / (limited ? 20 : 30))) { frame in
+                    drawing(time: frame.date.timeIntervalSinceReferenceDate)
                 }
             }
-            .allowsHitTesting(false)
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
-    private func draw(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
-        switch kind {
-        case .rain:
-            drawRain(context: &context, size: size, time: time, count: 110, speed: 950, length: 16, opacity: 0.55)
-        case .drizzle:
-            drawRain(context: &context, size: size, time: time, count: 60, speed: 480, length: 8, opacity: 0.35)
-        case .snow:
-            drawSnow(context: &context, size: size, time: time)
-        case .none:
-            break
-        }
+    private struct Seed {
+        let x, y, speed, drift: Double
     }
-
-    private func drawRain(context: inout GraphicsContext, size: CGSize, time: TimeInterval, count: Int, speed: Double, length: Double, opacity: Double) {
-        var generator = SeededRandom(seed: 7)
-        let slant: Double = 0.18 // 少し斜めに降らせる
-        for _ in 0..<count {
-            let x0 = generator.next() * size.width
-            let speedJitter = 0.75 + generator.next() * 0.5
-            let phase = generator.next() * size.height
-            let dropOpacity = opacity * (0.5 + generator.next() * 0.5)
-
-            let travel = (time * speed * speedJitter + phase)
-            let y = travel.truncatingRemainder(dividingBy: size.height + 40) - 20
-            let x = (x0 + y * slant).truncatingRemainder(dividingBy: size.width + 20)
-
-            var path = Path()
-            path.move(to: CGPoint(x: x, y: y))
-            path.addLine(to: CGPoint(x: x + length * slant, y: y + length))
-            context.stroke(
-                path,
-                with: .color(Color(red: 0.75, green: 0.85, blue: 1.0).opacity(dropOpacity)),
-                style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
-            )
-        }
-    }
-
-    private func drawSnow(context: inout GraphicsContext, size: CGSize, time: TimeInterval) {
+    private static let seeds: [Seed] = {
         var generator = SeededRandom(seed: 21)
-        for _ in 0..<80 {
-            let x0 = generator.next() * size.width
-            let speed = 34 + generator.next() * 46
-            let phase = generator.next() * size.height
-            let swayAmplitude = 12 + generator.next() * 22
-            let swaySpeed = 0.5 + generator.next() * 0.9
-            let radius = 1.4 + generator.next() * 2.4
-            let flakeOpacity = 0.45 + generator.next() * 0.55
+        return (0..<144).map { _ in
+            Seed(x: generator.next(), y: generator.next(), speed: generator.next(), drift: generator.next())
+        }
+    }()
 
-            let travel = time * speed + phase
-            let y = travel.truncatingRemainder(dividingBy: size.height + 20) - 10
-            let x = x0 + sin(time * swaySpeed + phase) * swayAmplitude
-
-            let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-            context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(flakeOpacity)))
+    private var count: Int {
+        switch kind {
+        case .snow: return snowCount
+        case .drizzle: return 28
+        case .rain:
+            switch rainIntensity {
+            case .light: return 38
+            case .heavy: return lens == nil ? 110 : 88
+            case nil: return lens == nil ? 110 : 65
+            }
+        case .none: return 0
         }
     }
-}
 
-#Preview {
-    ZStack {
-        Color(red: 0.1, green: 0.15, blue: 0.25).ignoresSafeArea()
-        WeatherParticles(kind: .snow)
+    private func drawing(time: Double) -> some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let total = min(Self.seeds.count, limited ? count * 2 / 3 : count)
+            let snow = kind == .snow
+            let drizzle = kind == .drizzle
+            let light = drizzle || rainIntensity == .light
+            let slope = wind * 0.46 + 0.018 * sin(time * 0.73)
+            // Batch strokes by depth instead of creating a path and changing
+            // graphics state for every drop. Near flakes occasionally cross the lens.
+            for layer in 0..<3 {
+                let depth = Double(layer) / 2
+                // ホームの短い風景内で、手前の雨筋が一瞬で通り抜けないようにする。
+                let rainSpeed = (light ? 135.0 : 235.0) + depth * (light ? 165.0 : 330.0)
+                let velocity = snow ? 15 + depth * 31 : rainSpeed * (lens == nil ? 1 : 0.64)
+                let length = (drizzle ? 2.4 : light ? 3.6 : 6.0) * (1 + depth * 1.25)
+                let opacity = snow ? 0.34 + depth * 0.45 : (light ? 0.16 : 0.22) + depth * (lens == nil ? 0.21 : 0.12)
+                var path = Path()
+                for index in stride(from: layer, to: total, by: 3) {
+                    let seed = Self.seeds[index]
+                    let span = size.height + 32
+                    var y = (time * velocity * (0.78 + seed.speed * 0.44) + seed.y * span)
+                        .truncatingRemainder(dividingBy: span) - 16
+                    var x = seed.x * size.width
+                    if snow {
+                        x += sin(time * (0.36 + seed.speed * 0.42) + seed.drift * 12) * (4 + depth * 12)
+                        x += wind * y * 0.7 + 2.5 * sin(time * 1.1 + seed.x * 9)
+                    } else {
+                        x += y * slope
+                    }
+                    x = (x + size.width * 2).truncatingRemainder(dividingBy: size.width)
+                    if let lens, layer < 2 {
+                        let dx = x - lens.midX, dy = y - lens.midY
+                        let r2 = (dx * dx + dy * dy) / (lens.width * lens.width * 0.25)
+                        if r2 < 1 {
+                            // Slow the apparent fall inside the curved surface without
+                            // a jump where the image meets the edge.
+                            let factor = 1 + 0.17 * (1 - r2)
+                            x = lens.midX + dx * factor
+                            y = lens.midY + dy * factor
+                        }
+                    }
+                    if snow {
+                        let r = (0.72 + depth * 1.23) * (0.72 + seed.drift * 0.56)
+                        path.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+                    } else {
+                        let trail = length * (0.65 + seed.drift * 0.64)
+                        path.move(to: CGPoint(x: x, y: y))
+                        path.addLine(to: CGPoint(x: x + slope * trail, y: y + trail))
+                    }
+                }
+                if snow {
+                    context.fill(path, with: .color(.white.opacity(opacity)))
+                } else {
+                    context.stroke(path, with: .color(Color(red: 0.83, green: 0.94, blue: 1).opacity(opacity)),
+                                   style: StrokeStyle(lineWidth: 0.45 + depth * 0.55, lineCap: .round))
+                }
+            }
+        }
     }
 }

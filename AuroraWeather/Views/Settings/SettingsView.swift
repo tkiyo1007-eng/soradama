@@ -6,6 +6,9 @@ import WidgetKit
 /// 気温の単位切り替えに至っては UI 自体が無かったため、独立した画面に集約した。
 struct SettingsView: View {
     @Bindable var viewModel: WeatherViewModel
+    private let orbStore: OrbStore
+    private let reloadWidgets: Bool
+    private let isIsolatedPresentation: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var showTipJar = false
     @State private var showBackupExporter = false
@@ -17,6 +20,14 @@ struct SettingsView: View {
     @State private var pendingBackupRevision: UInt64?
     @State private var showRestoreConfirmation = false
     @State private var isReconfirmingChangedCollection = false
+
+    init(viewModel: WeatherViewModel, orbStore: OrbStore = .shared,
+         reloadWidgets: Bool = true, isIsolatedPresentation: Bool = false) {
+        self.viewModel = viewModel
+        self.orbStore = orbStore
+        self.reloadWidgets = reloadWidgets
+        self.isIsolatedPresentation = isIsolatedPresentation
+    }
 
     var body: some View {
         NavigationStack {
@@ -88,7 +99,14 @@ struct SettingsView: View {
                 } header: {
                     Text("通知")
                 } footer: {
-                    Text("雨の通知は降り出しの約30分前(降水確率50%以上)、傘予報は毎朝7時、リマインドは連続3日以上の記録が途切れそうな夜8時に届きます。アプリを開いていない間もバックグラウンドで予報を取り直し、最新の内容に合わせて通知します。")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("雨の通知は、30分より先、12時間より前に始まる、降水確率50%以上の時間帯の約30分前に届きます。")
+                            .accessibilityIdentifier("settings.notification.description")
+                        Text("傘予報は、予報が揃っていれば朝7時に届きます。")
+                        Text("連続3日以上の記録が途切れそうな日の夜8時に、リマインドが届きます。")
+                        Text("バックグラウンドでも更新を試みますが、時刻は端末の状態に左右されます。ときどきアプリを開いて最新の予報をご確認ください。")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Section {
@@ -102,7 +120,7 @@ struct SettingsView: View {
                     ) {
                         Label("友だちに教える", systemImage: "square.and.arrow.up")
                     }
-                    if TipJar.isEnabled {
+                    if TipJar.isEnabled && !isIsolatedPresentation {
                         Button {
                             showTipJar = true
                         } label: {
@@ -112,7 +130,7 @@ struct SettingsView: View {
                 } header: {
                     Text("応援")
                 } footer: {
-                    if TipJar.isEnabled {
+                    if TipJar.isEnabled && !isIsolatedPresentation {
                         Text("応援は任意です。払わなくても、すべての機能をそのまま使えます。")
                     }
                 }
@@ -198,8 +216,12 @@ struct SettingsView: View {
 
     private func prepareBackupExport() {
         do {
-            backupDocument = OrbBackupDocument(data: try OrbStore.shared.exportBackupData())
+            backupDocument = OrbBackupDocument(data: try orbStore.exportBackupData())
             showBackupExporter = true
+        } catch OrbBackupError.invalidOrbData {
+            backupResultMessage = String(localized: "空玉の一部がバックアップ形式に対応していないため、作成できませんでした。記録は変更されていません。")
+        } catch OrbBackupError.inconsistentDateKey {
+            backupResultMessage = String(localized: "空玉の一部がバックアップ形式に対応していないため、作成できませんでした。記録は変更されていません。")
         } catch {
             backupResultMessage = String(localized: "バックアップを作成できませんでした。")
         }
@@ -233,18 +255,18 @@ struct SettingsView: View {
 
             do {
                 let data = try readResult.get()
-                let preview = try OrbStore.shared.previewBackupImport(data)
+                let preview = try orbStore.previewBackupImport(data)
                 guard preview.insertedCount > 0 || preview.replacedCount > 0 else {
                     backupResultMessage = String(localized: "復元する変更はありませんでした。")
                     return
                 }
                 pendingBackupData = data
                 pendingBackupPreview = preview
-                pendingBackupRevision = OrbStore.shared.revision
+                pendingBackupRevision = orbStore.revision
                 isReconfirmingChangedCollection = false
                 showRestoreConfirmation = true
             } catch {
-                backupResultMessage = backupErrorMessage(for: error)
+                backupResultMessage = Self.backupErrorMessage(for: error)
             }
         }
     }
@@ -255,25 +277,25 @@ struct SettingsView: View {
             return
         }
         do {
-            let imported = try OrbStore.shared.importBackupData(
+            let imported = try orbStore.importBackupData(
                 data,
                 expectedRevision: pendingBackupRevision
             )
-            WidgetCenter.shared.reloadAllTimelines()
+            if reloadWidgets { WidgetCenter.shared.reloadAllTimelines() }
             backupResultMessage = String(
                 localized: "空玉を復元しました（追加: \(imported.insertedCount)個、更新: \(imported.replacedCount)個）。"
             )
             clearPendingBackup()
         } catch OrbBackupError.collectionChanged {
             do {
-                let preview = try OrbStore.shared.previewBackupImport(data)
+                let preview = try orbStore.previewBackupImport(data)
                 guard preview.insertedCount > 0 || preview.replacedCount > 0 else {
                     backupResultMessage = String(localized: "復元する変更はありませんでした。")
                     clearPendingBackup()
                     return
                 }
                 pendingBackupPreview = preview
-                pendingBackupRevision = OrbStore.shared.revision
+                pendingBackupRevision = orbStore.revision
                 isReconfirmingChangedCollection = true
                 showRestoreConfirmation = false
                 Task { @MainActor in
@@ -281,11 +303,11 @@ struct SettingsView: View {
                     showRestoreConfirmation = true
                 }
             } catch {
-                backupResultMessage = backupErrorMessage(for: error)
+                backupResultMessage = Self.backupErrorMessage(for: error)
                 clearPendingBackup()
             }
         } catch {
-            backupResultMessage = backupErrorMessage(for: error)
+            backupResultMessage = Self.backupErrorMessage(for: error)
             clearPendingBackup()
         }
     }
@@ -304,7 +326,7 @@ struct SettingsView: View {
             : "バックアップを復元しますか？"
     }
 
-    private func backupErrorMessage(for error: Error) -> String {
+    static func backupErrorMessage(for error: Error) -> String {
         switch error {
         case OrbBackupError.fileTooLarge:
             return String(localized: "バックアップのファイルサイズが大きすぎます。")
@@ -313,7 +335,7 @@ struct SettingsView: View {
         case OrbBackupError.tooManyOrbs,
              OrbBackupError.inconsistentDateKey,
              OrbBackupError.invalidOrbData:
-            return String(localized: "バックアップの内容が正しくありません。")
+            return String(localized: "バックアップまたは現在の空玉に、復元できないデータがあります。記録は変更されていません。")
         case OrbBackupError.persistenceFailed:
             return String(localized: "バックアップを保存できませんでした。")
         default:

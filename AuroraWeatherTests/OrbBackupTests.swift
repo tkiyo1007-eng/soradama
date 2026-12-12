@@ -3,6 +3,14 @@ import Foundation
 @testable import AuroraWeather
 
 struct OrbBackupTests {
+    @MainActor
+    @Test("復元できない内容は現在の空玉またはバックアップの可能性を案内する")
+    func invalidContentMessageDoesNotBlameOnlyBackup() {
+        let expected = String(localized: "バックアップまたは現在の空玉に、復元できないデータがあります。記録は変更されていません。")
+        for error in [OrbBackupError.invalidOrbData, .inconsistentDateKey, .tooManyOrbs] {
+            #expect(SettingsView.backupErrorMessage(for: error) == expected)
+        }
+    }
     @Test("空玉バックアップはJSONを往復できる")
     func roundTrip() throws {
         let orb = Self.orb(dateKey: "2026-08-30", placeName: "Sydney")

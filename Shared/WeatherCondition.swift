@@ -12,19 +12,20 @@ enum WeatherKind: String, Codable, CaseIterable {
     case snow
     case thunderstorm
 
-    init(wmoCode: Int) {
+    /// Open-Meteo が文書化している値だけを天気として扱う。
+    init?(wmoCode: Int) {
         switch wmoCode {
         case 0, 1:         self = .clear // WMO 1 は「おおむね晴れ」なので晴れ扱いにする
         case 2:            self = .partlyCloudy
         case 3:            self = .cloudy
         case 45, 48:       self = .fog
-        case 51...57:      self = .drizzle
-        case 61...67:      self = .rain
-        case 71...77:      self = .snow
+        case 51, 53, 55, 56, 57: self = .drizzle
+        case 61, 63, 65, 66, 67: self = .rain
+        case 71, 73, 75, 77: self = .snow
         case 80...82:      self = .rain
         case 85, 86:       self = .snow
-        case 95...99:      self = .thunderstorm
-        default:           self = .cloudy
+        case 95, 96, 97, 99: self = .thunderstorm
+        default:           return nil
         }
     }
 

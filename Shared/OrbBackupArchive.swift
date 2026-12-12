@@ -117,7 +117,8 @@ enum OrbBackupCodec {
         }
     }
 
-    private static func isValidOrb(_ orb: DailyOrb) -> Bool {
+    /// 記録時も同じ範囲で判定し、1件の不正値で全体の書き出しを妨げない。
+    static func isValidOrb(_ orb: DailyOrb) -> Bool {
         let trimmedName = orb.placeName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty,
               orb.placeName.count <= maximumPlaceNameCharacters,

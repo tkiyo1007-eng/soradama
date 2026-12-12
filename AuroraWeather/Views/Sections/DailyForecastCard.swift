@@ -4,19 +4,43 @@ import SwiftUI
 struct DailyForecastCard: View {
     let weather: WeatherBundle
     let degrees: (Double) -> String
-    private var displayedDays: [DayForecast] { weather.upcomingDays() }
+    var now: Date = .now
+
+    /// The ten-day window follows local calendar days, including DST changes.
+    static func forecastDays(weather: WeatherBundle, now: Date) -> [DayForecast] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = weather.timeZone
+        let today = calendar.startOfDay(for: now)
+        guard let end = calendar.date(byAdding: .day, value: 10, to: today) else { return [] }
+        return weather.upcomingDays(from: now).filter { $0.date < end }
+    }
+
+    static func precipitationAccessibilityText(base: String, probability: Double?) -> String {
+        guard let probability = PrecipitationProbability.displayedInteger(probability) else {
+            return String(localized: "\(base)、一日の最大降水確率は情報なし")
+        }
+        return String(localized: "\(base)、一日の最大降水確率\(probability)パーセント")
+    }
 
     /// キャッシュ表示中は先頭が昨日以前になりうるので、実日付で「今日」を判定する
     private func isToday(_ day: DayForecast) -> Bool {
         var calendar = Calendar.current
         calendar.timeZone = weather.timeZone
-        return calendar.isDate(day.date, inSameDayAs: Date())
+        return calendar.isDate(day.date, inSameDayAs: now)
     }
 
-    private var weekMin: Double { displayedDays.map(\.tempMin).min() ?? 0 }
-    private var weekMax: Double { displayedDays.map(\.tempMax).max() ?? 1 }
+    static func currentTemperature(for day: DayForecast, weather: WeatherBundle, now: Date) -> Double? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = weather.timeZone
+        guard calendar.isDate(day.date, inSameDayAs: now),
+              calendar.isDate(weather.fetchedAt, inSameDayAs: now) else { return nil }
+        return weather.temperature
+    }
 
     var body: some View {
+        let displayedDays = Self.forecastDays(weather: weather, now: now)
+        let weekMin = displayedDays.map(\.tempMin).min() ?? 0
+        let weekMax = displayedDays.map(\.tempMax).max() ?? 1
         GlassCard(title: "10日間予報", systemImage: "calendar") {
             if displayedDays.isEmpty {
                 Text("表示できる日別予報がありません")
@@ -25,6 +49,20 @@ struct DailyForecastCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
+                DisclosureGroup {
+                    Text("「最大」は、その日でいちばん雨や雪が降りやすい時間帯の確率です。日本周辺では、天気マークと降水確率に異なる予報モデルを使うことがあり、晴れのマークでも高い値が出ることがあります。")
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("weather.daily.precipitationExplanation")
+                } label: {
+                    Text("降水確率の見方")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .accessibilityIdentifier("weather.daily.precipitationHelp")
+                }
+                .tint(Color(red: 0.66, green: 0.90, blue: 1))
+                .foregroundStyle(.white.opacity(0.9))
+
                 VStack(spacing: 0) {
                     ForEach(Array(displayedDays.enumerated()), id: \.element.id) { index, day in
                         DailyRow(
@@ -32,7 +70,7 @@ struct DailyForecastCard: View {
                             isToday: isToday(day),
                             weekMin: weekMin,
                             weekMax: weekMax,
-                            currentTemperature: isToday(day) ? weather.temperature : nil,
+                            currentTemperature: Self.currentTemperature(for: day, weather: weather, now: now),
                             timeZone: weather.timeZone,
                             degrees: degrees
                         )
@@ -43,11 +81,13 @@ struct DailyForecastCard: View {
                     }
                 }
             }
-            if displayedDays.contains(where: { HourlyForecastCard.validPrecipitationProbability($0.precipitationProbability) == nil }) {
-                Text("— 降水確率の情報なし")
+            if !displayedDays.isEmpty && displayedDays.count < 10 {
+                Text("一部の日の予報を表示できません")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("weather.daily.partialNotice")
             }
         }
     }
@@ -65,8 +105,8 @@ private struct DailyRow: View {
 
     var body: some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                accessibleRow
+            if dynamicTypeSize >= .xxLarge {
+                stackedRow
             } else {
                 standardRow
             }
@@ -79,84 +119,81 @@ private struct DailyRow: View {
         .accessibilityIdentifier("weather.daily.row.\(day.id)")
     }
 
-    private var accessibleRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(isToday ? String(localized: "今日") : day.date.weekdayLabel(in: timeZone))
-                .font(.callout.weight(isToday ? .bold : .medium))
-                .foregroundStyle(.white)
-            Text(verbatim: day.date.monthDayLabel(in: timeZone))
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.8))
-            HStack(spacing: 10) {
-                WeatherIconView(kind: day.kind, isDay: true)
-                    .frame(width: 22, height: 22)
-                Text(verbatim: HourlyForecastCard.precipitationText(day.precipitationProbability))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
-                    .fixedSize(horizontal: true, vertical: false)
+    private var standardRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            dayHeading
+                .frame(minWidth: 44, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    condition
+                    Spacer(minLength: 0)
+                    temperatureRange
+                        .frame(minWidth: 108, idealWidth: 130, maxWidth: 150)
+                }
+                precipitationText
             }
-            HStack(spacing: 12) {
-                Text(degrees(day.tempMin))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .fixedSize(horizontal: true, vertical: false)
-                TemperatureRangeBar(weekMin: weekMin, weekMax: weekMax, dayMin: day.tempMin, dayMax: day.tempMax, marker: currentTemperature)
-                    .frame(minWidth: 20)
-                    .frame(height: 5)
-                Text(degrees(day.tempMax))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .font(.callout.weight(.medium))
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var standardRow: some View {
-        HStack(spacing: 12) {
-            // 三項演算子は String に型推論されるので、Text 任せでは翻訳されない
-            VStack(alignment: .leading, spacing: 1) {
-                Text(isToday ? String(localized: "今日") : day.date.weekdayLabel(in: timeZone))
-                    .font(.callout.weight(isToday ? .bold : .medium))
-                    .foregroundStyle(.white)
-                Text(verbatim: day.date.monthDayLabel(in: timeZone))
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.8))
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(minWidth: 44, alignment: .leading)
-            .fixedSize(horizontal: true, vertical: false)
-
-            VStack(spacing: 1) {
-                WeatherIconView(kind: day.kind, isDay: true)
-                    .frame(width: 22, height: 22)
-                Text(verbatim: HourlyForecastCard.precipitationText(day.precipitationProbability))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .frame(width: 40)
-
-            Text(degrees(day.tempMin))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(width: 38, alignment: .trailing)
-
-            TemperatureRangeBar(
-                weekMin: weekMin,
-                weekMax: weekMax,
-                dayMin: day.tempMin,
-                dayMax: day.tempMax,
-                marker: currentTemperature
-            )
-            .frame(height: 5)
-
-            Text(degrees(day.tempMax))
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 38, alignment: .trailing)
+    private var stackedRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            dayHeading
+            condition
+            precipitationText
+            temperatureRange
         }
+    }
+
+    private var dayHeading: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(isToday ? String(localized: "今日") : day.date.weekdayLabel(in: timeZone))
+                .font(.callout.weight(isToday ? .bold : .medium))
+            Text(verbatim: day.date.monthDayLabel(in: timeZone))
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.8))
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var condition: some View {
+        HStack(spacing: 5) {
+            WeatherIconView(kind: day.kind, isDay: true)
+                .frame(width: 22, height: 22)
+            Text(verbatim: day.kind.label)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var precipitationText: some View {
+        Group {
+            if let percent = PrecipitationProbability.displayedInteger(day.precipitationProbability) {
+                Text("雨や雪の確率　最大\(percent)%")
+            } else {
+                Text("雨や雪の確率　情報なし")
+            }
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(Color(red: 0.75, green: 0.93, blue: 1.0))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var temperatureRange: some View {
+        HStack(spacing: 5) {
+            Text(degrees(day.tempMin))
+                .foregroundStyle(.white.opacity(0.85))
+                .fixedSize()
+                .frame(minWidth: 28, alignment: .trailing)
+            TemperatureRangeBar(weekMin: weekMin, weekMax: weekMax, dayMin: day.tempMin, dayMax: day.tempMax, marker: currentTemperature)
+                .frame(height: 5)
+            Text(degrees(day.tempMax))
+                .foregroundStyle(.white)
+                .fixedSize()
+                .frame(minWidth: 28, alignment: .trailing)
+        }
+        .font(.callout.weight(.medium).monospacedDigit())
     }
 
     private var accessibilityText: String {
@@ -166,7 +203,7 @@ private struct DailyRow: View {
             : String(localized: "\(day.date.weekdayLabel(in: timeZone))曜日")
         let base = String(localized: "\(dayLabel)、\(day.kind.label)、最低\(degrees(day.tempMin))、最高\(degrees(day.tempMax))")
         let datedBase = String(localized: "\(day.date.monthDayLabel(in: timeZone))、\(base)")
-        return HourlyForecastCard.precipitationAccessibilityText(base: datedBase, probability: day.precipitationProbability)
+        return DailyForecastCard.precipitationAccessibilityText(base: datedBase, probability: day.precipitationProbability)
     }
 }
 

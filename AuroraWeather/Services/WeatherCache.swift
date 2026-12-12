@@ -22,17 +22,23 @@ actor WeatherCache {
         try? url.setResourceValues(values)
     }
 
-    func load() -> [String: WeatherBundle] {
+    /// Isolated cache location for verification; production keeps the default path.
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    func load(now: Date = .now) -> [String: WeatherBundle] {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode([String: WeatherBundle].self, from: data) else {
             return [:]
         }
         // 古すぎるものは読み込み時点で捨てる
-        let cutoff = Date().addingTimeInterval(-Self.maxAge)
+        let cutoff = now.addingTimeInterval(-Self.maxAge)
         // 現在地は ID が固定のため、座標を持たない旧形式のディスクキャッシュは
         // 旅行後の別都市と照合できない。座標検証できる共有キャッシュへ一本化する。
         return decoded.filter {
-            $0.key != "current-location" && $0.value.fetchedAt > cutoff
+            $0.key != "current-location" && TimeZone(identifier: $0.value.timeZoneID) != nil && $0.value.fetchedAt > cutoff
+                && WeatherService.hasAcceptableCurrentTime($0.value.fetchedAt, relativeTo: now)
         }
     }
 
@@ -42,6 +48,7 @@ actor WeatherCache {
         let trimmed = bundles.filter {
             $0.key != "current-location"
                 && ids.contains($0.key)
+                && TimeZone(identifier: $0.value.timeZoneID) != nil
                 && $0.value.fetchedAt > cutoff
         }
         guard let data = try? JSONEncoder().encode(trimmed) else { return }

@@ -3,11 +3,15 @@ import Foundation
 enum WeatherServiceError: LocalizedError {
     case badURL
     case badResponse
+    case currentTimeMismatch
+    case outdatedCurrentWeather
 
     var errorDescription: String? {
         switch self {
         case .badURL:      return String(localized: "リクエストの生成に失敗しました。")
-        case .badResponse: return String(localized: "天気データの取得に失敗しました。通信環境をご確認ください。")
+        case .badResponse: return String(localized: "天気データの取得に失敗しました。しばらくしてからお試しください。")
+        case .currentTimeMismatch: return String(localized: "天気の時刻が合いません。端末の日時を確認して、しばらくしてからもう一度お試しください。")
+        case .outdatedCurrentWeather: return String(localized: "取得した天気が古いため更新できません。端末の日時を確認し、しばらくしてからもう一度お試しください。")
         }
     }
 }
@@ -35,7 +39,7 @@ extension Error {
         case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
             return String(localized: "天気情報サーバーに接続できませんでした。しばらくしてからお試しください。")
         case .dataNotAllowed:
-            return String(localized: "モバイルデータ通信が使えない設定になっています。設定をご確認ください。")
+            return String(localized: "モバイルデータ通信を利用できません。通信設定をご確認ください。")
         default:
             return String(localized: "天気データの取得に失敗しました。通信環境をご確認ください。")
         }
@@ -43,11 +47,34 @@ extension Error {
 }
 
 struct WeatherService {
-    private let session: URLSession = {
+    // Current conditions use 15-minute model steps. Allow an extra step for
+    // clock skew, but never let a far-future response suppress refreshes.
+    static let maximumFutureOffset: TimeInterval = 30 * 60
+
+    static func hasAcceptableCurrentTime(_ date: Date, relativeTo now: Date) -> Bool {
+        let offset = date.timeIntervalSince(now)
+        return offset.isFinite && offset <= maximumFutureOffset
+    }
+
+    static func validatedCurrentTime(_ bundle: WeatherBundle, now: Date = .now) throws -> WeatherBundle {
+        let age = now.timeIntervalSince(bundle.fetchedAt)
+        guard hasAcceptableCurrentTime(bundle.fetchedAt, relativeTo: now) else {
+            throw WeatherServiceError.currentTimeMismatch
+        }
+        guard age <= WeatherSnapshotCache.maximumAge else { throw WeatherServiceError.outdatedCurrentWeather }
+        return bundle
+    }
+    private let session: URLSession
+
+    init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+            return
+        }
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
-        return URLSession(configuration: config)
-    }()
+        self.session = URLSession(configuration: config)
+    }
 
     /// 気象庁(JMA)モデルのカバー範囲(日本近域)。この範囲内では
     /// グローバルモデルより精度の高い JMA MSM/GSM を主モデルに使う。
@@ -86,11 +113,11 @@ struct WeatherService {
             async let supplementTask: SupplementResponse? = fetchSupplement(latitude: latitude, longitude: longitude)
             let primary = try await primaryTask
             let supplement = await supplementTask
-            return Self.bundle(from: Self.merge(primary: primary, supplement: supplement))
+            return try Self.validatedCurrentTime(Self.bundle(from: Self.merge(primary: primary, supplement: supplement)))
         }
 
         let decoded: ForecastResponse = try await request(url)
-        return Self.bundle(from: decoded)
+        return try Self.validatedCurrentTime(Self.bundle(from: decoded))
     }
 
     private func request<T: Decodable>(_ url: URL) async throws -> T {
@@ -158,10 +185,18 @@ struct WeatherService {
         func aligned(_ values: [Double?]?, times: [Double], to targetTimes: [Double]) -> [Double?]? {
             guard let values else { return nil }
             var lookup: [Double: Double?] = [:]
-            for (index, time) in times.enumerated() where index < values.count {
-                lookup[time] = values[index]
+            var seen = Set<Double>()
+            var duplicates = Set<Double>()
+            for (index, time) in times.enumerated() {
+                guard seen.insert(time).inserted else {
+                    duplicates.insert(time)
+                    continue
+                }
+                if index < values.count { lookup[time] = values[index] }
             }
-            return targetTimes.map { lookup[$0] ?? nil }
+            // 同じ時刻に複数の値があるときは、順序で正解を選べない。
+            // 欠測や短い配列との重複も曖昧として扱う。
+            return targetTimes.map { duplicates.contains($0) ? nil : (lookup[$0] ?? nil) }
         }
 
         let hourly = ForecastResponse.Hourly(
@@ -200,7 +235,29 @@ struct WeatherService {
         )
     }
 
-    static func bundle(from response: ForecastResponse) -> WeatherBundle {
+    /// 画面と空玉が整数として表示できる値だけを受け取る。
+    private static func isDisplayableInteger(_ value: Double) -> Bool {
+        value.isFinite && Int(exactly: value.rounded()) != nil
+    }
+
+    private static func isDisplayableTemperature(_ value: Double) -> Bool {
+        isDisplayableInteger(value) && isDisplayableInteger(UnitSystem.fahrenheit.convert(value))
+    }
+
+    static func bundle(from response: ForecastResponse) throws -> WeatherBundle {
+        // 未知の現在天気や昼夜は推測せず、取得失敗として扱う。
+        guard TimeZone(identifier: response.timezone) != nil,
+              let currentKind = WeatherKind(wmoCode: response.current.weatherCode),
+              (0...1).contains(response.current.isDay),
+              isDisplayableTemperature(response.current.temperature),
+              isDisplayableTemperature(response.current.apparentTemperature),
+              isDisplayableInteger(response.current.humidity),
+              isDisplayableInteger(response.current.windSpeed),
+              isDisplayableInteger(UnitSystem.fahrenheit.windSpeed(response.current.windSpeed)),
+              response.current.windDirection.isFinite,
+              response.current.pressure.isFinite else {
+            throw WeatherServiceError.badResponse
+        }
         let now = Date(timeIntervalSince1970: response.current.time)
         let isDay = response.current.isDay == 1
 
@@ -212,40 +269,73 @@ struct WeatherService {
         let originalCutoff = now.addingTimeInterval(-1800)
         var originalCount = 0
         var hours: [HourForecast] = []
+        var additionalMorningHours: [HourForecast] = []
+        // 次の端末時刻7〜19時を日中の取得でもカバーする。予報の時刻差や
+        // 夏時間の切替も見込み、受信済みのうち最大2日先までを使う。
+        let morningLimit = now.addingTimeInterval(48 * 3600)
         let hourly = response.hourly
-        for index in hourly.time.indices {
+        let hourlyTimeCounts = Dictionary(hourly.time.map { ($0, 1) }, uniquingKeysWith: +)
+        // 提供順が乱れていても、現在に近い予報から上限を適用する。
+        for index in hourly.time.indices.sorted(by: { hourly.time[$0] < hourly.time[$1] }) {
             let date = Date(timeIntervalSince1970: hourly.time[index])
             let isOriginal = date >= originalCutoff
             let isCurrentHour = currentHour?.contains(date) == true
-            guard (isOriginal && originalCount < 25) || (!isOriginal && isCurrentHour) else { continue }
-            guard index < hourly.temperature.count, index < hourly.weatherCode.count else { break }
+            let forDisplay = isOriginal ? originalCount < 25 : isCurrentHour
+            guard forDisplay || (isOriginal && date <= morningLimit) else { continue }
+            // 時刻順に処理するため、配列が短い行を飛ばしても後続に有効な添字があり得る。
+            guard index < hourly.temperature.count, index < hourly.weatherCode.count else { continue }
+            if isOriginal { originalCount += 1 }
+            // 重複した時刻はどちらの予報が正しいか判断できない。
+            // 片方が欠測でも、残りを確かな予報として採用しない。
+            guard hourlyTimeCounts[hourly.time[index]] == 1 else { continue }
+            // 欠測を晴れや0度に置き換えず、その時刻の予報だけを省く。
+            guard let temperature = hourly.temperature[index], isDisplayableTemperature(temperature),
+                  let weatherCode = hourly.weatherCode[index],
+                  let kind = WeatherKind(wmoCode: weatherCode) else { continue }
             let probability = hourly.precipitationProbability?.indices.contains(index) == true
                 ? hourly.precipitationProbability?[index] : nil
-            hours.append(HourForecast(
+            let daylight = Self.daylight(at: date, response: response, calendar: calendar)
+            let hour = HourForecast(
                 id: index,
                 date: date,
-                temperature: hourly.temperature[index],
-                kind: WeatherKind(wmoCode: hourly.weatherCode[index]),
-                isDay: Self.isDaytime(date, response: response),
-                precipitationProbability: probability ?? nil
-            ))
-            if isOriginal { originalCount += 1 }
+                temperature: temperature,
+                kind: kind,
+                isDay: daylight ?? false,
+                precipitationProbability: probability ?? nil,
+                daylightKnown: daylight != nil
+            )
+            if forDisplay {
+                hours.append(hour)
+            } else {
+                additionalMorningHours.append(hour)
+            }
         }
 
         var days: [DayForecast] = []
         let daily = response.daily
+        let dailyDates = daily.time.map {
+            Self.dailyDate($0, timezone: response.timezone, utcOffsetSeconds: response.utcOffsetSeconds)
+        }
         for index in daily.time.indices {
+            // Reject duplicate local dates before filtering invalid values;
+            // otherwise an invalid duplicate could make the other look unique.
+            guard dailyDates.lazy.filter({ calendar.isDate($0, inSameDayAs: dailyDates[index]) }).prefix(2).count == 1 else { continue }
             guard index < daily.weatherCode.count,
                   index < daily.temperatureMax.count,
                   index < daily.temperatureMin.count else { break }
+            // 日ごとの欠測も、日付や後続の予報をずらさずに省く。
+            guard let weatherCode = daily.weatherCode[index],
+                  let kind = WeatherKind(wmoCode: weatherCode),
+                  let maximum = daily.temperatureMax[index], isDisplayableTemperature(maximum),
+                  let minimum = daily.temperatureMin[index], isDisplayableTemperature(minimum) else { continue }
             let probability = daily.precipitationProbabilityMax?.indices.contains(index) == true
                 ? daily.precipitationProbabilityMax?[index] : nil
             days.append(DayForecast(
                 id: index,
-                date: Self.dailyDate(daily.time[index], timezone: response.timezone, utcOffsetSeconds: response.utcOffsetSeconds),
-                kind: WeatherKind(wmoCode: daily.weatherCode[index]),
-                tempMax: daily.temperatureMax[index],
-                tempMin: daily.temperatureMin[index],
+                date: dailyDates[index],
+                kind: kind,
+                tempMax: maximum,
+                tempMin: minimum,
                 precipitationProbability: probability ?? nil
             ))
         }
@@ -256,23 +346,29 @@ struct WeatherService {
         let nearestHourIndex = hourly.time.indices.min { lhs, rhs in
             abs(hourly.time[lhs] - response.current.time) < abs(hourly.time[rhs] - response.current.time)
         }
-        var uv: Double? = response.current.uvIndex
+        var uv: Double? = response.current.uvIndex.flatMap { isDisplayableInteger($0) ? $0 : nil }
         var visibility: Double?
         if let index = nearestHourIndex,
+           hourlyTimeCounts[hourly.time[index]] == 1,
            abs(hourly.time[index] - response.current.time) <= 1800 {
             if uv == nil, let values = hourly.uvIndex, values.indices.contains(index) {
-                uv = values[index]
+                uv = values[index].flatMap { isDisplayableInteger($0) ? $0 : nil }
             }
             if let values = hourly.visibility, values.indices.contains(index) {
-                visibility = values[index]
+                visibility = values[index].flatMap { $0.isFinite ? $0 : nil }
             }
         }
 
+        // 今日の値を日付で照合する。提供順が乱れた場合や今日が欠測の場合に、
+        // 別の日の日の出・日の入りを今日のものとして表示しない。
+        let todayIndices = dailyDates.indices.filter { calendar.isDate(dailyDates[$0], inSameDayAs: now) }
         // 旧形式のキャッシュは2つの日時を必須としている。片方でも欠ける場合は
         // 同じ日時を入れて一組の欠測とし、表示側が実際の時刻として扱わないようにする。
         let sunrise: Date
         let sunset: Date
-        if let rise = daily.sunrise.first, let set = daily.sunset.first {
+        if todayIndices.count == 1, let index = todayIndices.first,
+           daily.sunrise.indices.contains(index), daily.sunset.indices.contains(index),
+           let rise = daily.sunrise[index], let set = daily.sunset[index] {
             sunrise = Date(timeIntervalSince1970: rise)
             sunset = Date(timeIntervalSince1970: set)
         } else {
@@ -285,7 +381,7 @@ struct WeatherService {
             timeZoneID: response.timezone,
             temperature: response.current.temperature,
             apparentTemperature: response.current.apparentTemperature,
-            kind: WeatherKind(wmoCode: response.current.weatherCode),
+            kind: currentKind,
             isDay: isDay,
             humidity: response.current.humidity,
             windSpeed: response.current.windSpeed,
@@ -296,7 +392,9 @@ struct WeatherService {
             sunrise: sunrise,
             sunset: sunset,
             hours: hours,
-            days: days
+            days: days.sorted { $0.date < $1.date },
+            additionalMorningHours: additionalMorningHours,
+            rainIntensity: .init(code: response.current.weatherCode)
         )
     }
 
@@ -321,14 +419,18 @@ struct WeatherService {
     }
 
     /// その時刻がどの日の日の出〜日の入りに含まれるかで昼夜を判定する
-    private static func isDaytime(_ date: Date, response: ForecastResponse) -> Bool {
+    private static func daylight(at date: Date, response: ForecastResponse, calendar: Calendar) -> Bool? {
+        // The fallback device calendar is not evidence of the forecast place's time zone.
+        guard TimeZone(identifier: response.timezone) != nil else { return nil }
         let timestamp = date.timeIntervalSince1970
-        for index in response.daily.sunrise.indices where index < response.daily.sunset.count {
-            if response.daily.sunrise[index] != response.daily.sunset[index],
-               timestamp >= response.daily.sunrise[index] && timestamp <= response.daily.sunset[index] {
-                return true
-            }
-        }
-        return false
+        let days = response.daily.time.map { dailyDate($0, timezone: response.timezone, utcOffsetSeconds: response.utcOffsetSeconds) }
+        let matches = days.indices.filter { calendar.isDate(days[$0], inSameDayAs: date) }
+        guard matches.count == 1, let index = matches.first,
+              response.daily.sunrise.indices.contains(index), response.daily.sunset.indices.contains(index),
+              let rise = response.daily.sunrise[index], let set = response.daily.sunset[index],
+              rise.isFinite, set.isFinite, rise < set,
+              calendar.isDate(Date(timeIntervalSince1970: rise), inSameDayAs: date),
+              calendar.isDate(Date(timeIntervalSince1970: set), inSameDayAs: date) else { return nil }
+        return timestamp >= rise && timestamp <= set
     }
 }

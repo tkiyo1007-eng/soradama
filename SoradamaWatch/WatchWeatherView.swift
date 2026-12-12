@@ -9,19 +9,28 @@ import WidgetKit
 @MainActor
 final class WatchWeatherModel {
     var weather: WeatherBundle?
-    var placeName: String = SharedStore.lastPlace().name
+    var placeName: String = SharedStore.lastPlaceIfAvailable()?.name ?? String(localized: "地点を設定")
     var failed = false
     var isLoading = false
     var errorMessage: String?
-    var cachedAt: Date?
+    private(set) var cachedSnapshot: WeatherSnapshotCache.Snapshot?
 
     private let service = WeatherService()
     private let locationService = LocationService()
     /// 読み込み中に新しいiPhone設定が届いたら世代を進め、旧結果を適用せず再取得する。
     private var loadGeneration = 0
+    private var weatherPlace: SavedPlace?
 
     func load() async {
         loadGeneration &+= 1
+        if let place = SharedStore.lastPlaceIfAvailable() {
+            clearWeatherIfDifferent(from: place)
+        } else {
+            weather = nil
+            weatherPlace = nil
+            cachedSnapshot = nil
+            placeName = String(localized: "地点を設定")
+        }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
@@ -36,15 +45,30 @@ final class WatchWeatherModel {
     private func performLoad(generation: Int) async {
         failed = false
         errorMessage = nil
-        cachedAt = nil
+
+        let storedPlace = SharedStore.lastPlaceIfAvailable()
+        if let storedPlace {
+            placeName = storedPlace.isCurrentLocation ? String(localized: "前回確認した地点") : storedPlace.name
+        } else {
+            placeName = String(localized: "地点を設定")
+        }
+        if WatchSyncService.hasReceivedSettings, storedPlace == nil {
+            weather = nil
+            weatherPlace = nil
+            cachedSnapshot = nil
+            placeName = String(localized: "地点を設定")
+            errorMessage = String(localized: "iPhoneで地点を確認してください")
+            failed = true
+            return
+        }
 
         // iPhone 側から WatchConnectivity で同期された地点を優先する。
         // 以前は現在地を無条件に優先していたため、iPhone で大阪を選んでいても
         // Watch だけ現在地を表示してしまい、2つの端末で違う天気が出ていた。
-        var place = SharedStore.lastPlace()
+        var place = storedPlace ?? SharedStore.lastPlace()
         var expectedStoredPlace = place
-        let shouldUseWatchLocation = !WatchSyncService.hasReceivedSettings || place.isCurrentLocation
-        if shouldUseWatchLocation {
+        clearWeatherIfDifferent(from: place)
+        if SharedStore.shouldResolveWatchLocation(hasReceivedSettings: WatchSyncService.hasReceivedSettings, place: place) {
             do {
                 let location = try await locationService.currentLocation()
                 guard generation == loadGeneration,
@@ -60,6 +84,7 @@ final class WatchWeatherModel {
                 )
                 SharedStore.saveLastPlace(place)
                 expectedStoredPlace = place
+                placeName = place.name
                 WidgetCenter.shared.reloadAllTimelines()
             } catch {
                 guard generation == loadGeneration,
@@ -68,13 +93,15 @@ final class WatchWeatherModel {
                     // 初回同期も過去のWatch現在地も無い状態では、東京を利用者の
                     // 現在地であるかのように表示せず、位置情報エラーを明示する。
                     weather = nil
+                    weatherPlace = nil
+                    cachedSnapshot = nil
                     errorMessage = error.soradamaMessage
                     failed = true
                     return
                 }
             }
         }
-        placeName = place.name
+        clearWeatherIfDifferent(from: place)
 
         do {
             let freshWeather = try await service.fetch(
@@ -84,20 +111,53 @@ final class WatchWeatherModel {
             guard generation == loadGeneration,
                   SharedStore.lastPlace() == expectedStoredPlace else { return }
             weather = freshWeather
+            weatherPlace = place
+            cachedSnapshot = nil
             WeatherSnapshotCache.save(freshWeather, for: place)
         } catch {
             guard generation == loadGeneration,
                   SharedStore.lastPlace() == expectedStoredPlace else { return }
             if let cached = WeatherSnapshotCache.loadSnapshot(for: place) {
                 weather = cached.weather
-                cachedAt = cached.savedAt
+                weatherPlace = place
+                cachedSnapshot = cached
             } else {
                 weather = nil
+                weatherPlace = nil
+                cachedSnapshot = nil
                 // 有効なキャッシュもない場合は、圏外の理由を利用者に伝える。
                 errorMessage = error.soradamaMessage
                 failed = true
             }
         }
+    }
+
+    private func clearWeatherIfDifferent(from place: SavedPlace) {
+        guard let shown = weatherPlace else { return }
+        guard shown.isCurrentLocation != place.isCurrentLocation ||
+              shown.latitude != place.latitude || shown.longitude != place.longitude else { return }
+        weather = nil
+        weatherPlace = nil
+        cachedSnapshot = nil
+    }
+
+    var displayDeadline: Date? { cachedSnapshot?.displayDeadline ?? weather?.displayDeadline }
+
+    func validateWeather(now: Date = .now) {
+        guard let weather, let place = weatherPlace else { return }
+        let matches = cachedSnapshot.map { WeatherSnapshotCache.isValid($0, for: place, now: now) } ?? true
+        guard !matches || !weather.canDisplay(at: now, deadline: displayDeadline) else { return }
+        if cachedSnapshot != nil {
+            errorMessage = String(localized: "保存済みの天気を表示できません。更新してください。")
+        } else if !WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: now) {
+            errorMessage = WeatherServiceError.currentTimeMismatch.soradamaMessage
+        } else {
+            errorMessage = String(localized: "天気の表示期限が切れました")
+        }
+        self.weather = nil
+        weatherPlace = nil
+        cachedSnapshot = nil
+        failed = true
     }
 }
 
@@ -105,10 +165,17 @@ final class WatchWeatherModel {
 
 struct WatchWeatherView: View {
     @State private var model = WatchWeatherModel()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var clockRevision = 0
+
+    private struct DisplayCheck: Equatable {
+        let deadline: Date?
+        let clockRevision: Int
+    }
 
     /// iPhone 側から WatchConnectivity で同期された単位で気温を表示する。
-    private func degrees(_ celsius: Double) -> String {
-        "\(Int(SharedStore.units().convert(celsius).rounded()))°"
+    private func degrees(_ celsius: Double?) -> String {
+        SharedStore.units().degrees(celsius)
     }
 
     var body: some View {
@@ -131,13 +198,33 @@ struct WatchWeatherView: View {
             }
         }
         .task { await model.load() }
+        .task(id: DisplayCheck(deadline: model.displayDeadline, clockRevision: clockRevision)) {
+            guard let deadline = model.displayDeadline else { return }
+            while deadline > Date() && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(deadline.timeIntervalSinceNow)) }
+                catch { return }
+            }
+            if !Task.isCancelled { model.validateWeather() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                clockRevision += 1
+                model.validateWeather()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            clockRevision += 1
+            model.validateWeather()
+        }
         .onReceive(NotificationCenter.default.publisher(for: WatchSyncService.settingsDidChange)) { _ in
             Task { await model.load() }
         }
     }
 
     private func content(_ weather: WeatherBundle) -> some View {
-        ZStack {
+        let candidateHours = weather.futureHourForecasts()
+        let futureHours = candidateHours.filter(\.hasKnownDaylight)
+        return ZStack {
             LinearGradient(
                 colors: weather.kind.skyColors(isDay: weather.isDay),
                 startPoint: .top,
@@ -148,8 +235,13 @@ struct WatchWeatherView: View {
             ScrollView {
                 VStack(spacing: 10) {
                     header(weather)
-                    if !weather.upcomingHours().isEmpty {
-                        hourlyCard(weather)
+                    if candidateHours.contains(where: { !$0.hasKnownDaylight }) {
+                        Text("昼夜を確認できない時間帯は表示していません")
+                            .font(.caption2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !futureHours.isEmpty {
+                        hourlyCard(weather, hours: futureHours)
                     }
                     if !weather.upcomingDays().isEmpty {
                         dailyCard(weather)
@@ -182,18 +274,8 @@ struct WatchWeatherView: View {
 
     private func header(_ weather: WeatherBundle) -> some View {
         VStack(spacing: 1) {
-            Text(model.placeName)
-                .font(.footnote.weight(.medium))
-                .opacity(0.85)
-            if let cachedAt = model.cachedAt {
-                HStack(spacing: 3) {
-                    Image(systemName: "clock.arrow.circlepath")
-                    Text("保存済みの天気")
-                    Text(cachedAt, style: .relative)
-                }
-                .font(.caption2)
-                .opacity(0.85)
-            }
+            WatchForecastHeading(placeName: model.placeName, forecastDate: weather.fetchedAt,
+                                 timeZone: weather.timeZone, isCached: model.cachedSnapshot != nil)
             Text(degrees(weather.temperature))
                 .font(.system(size: 46, weight: .light))
             HStack(spacing: 5) {
@@ -210,27 +292,33 @@ struct WatchWeatherView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func hourlyCard(_ weather: WeatherBundle) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(weather.upcomingHours().dropFirst().prefix(6))) { hour in
+    private func hourlyCard(_ weather: WeatherBundle, hours: [HourForecast]) -> some View {
+        let dates = weather.hours.map(\.date)
+        let hasRepeatedTime = hours.contains { ForecastTimeLabels.repeatedTimeOffset($0.date, among: dates, in: weather.timeZone) != nil }
+        let hasMinutes = hours.contains { ForecastTimeLabels.time($0.date, in: weather.timeZone) != $0.date.hourLabel(in: weather.timeZone) }
+        return VStack(alignment: .leading, spacing: 7) {
+            ForEach(hours) { hour in
+                let offset = ForecastTimeLabels.repeatedTimeOffset(hour.date, among: dates, in: weather.timeZone)
                 HStack {
-                    Text(hour.date.hourLabel(in: weather.timeZone))
-                        .font(.caption2)
-                        .opacity(0.8)
-                        .frame(width: 42, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: ForecastTimeLabels.time(hour.date, in: weather.timeZone)).lineLimit(1).minimumScaleFactor(0.7)
+                        if let offset { Text(verbatim: offset).font(.caption2).lineLimit(1).minimumScaleFactor(0.7) }
+                    }
+                    .font(.caption2)
+                    .opacity(0.8)
+                    .frame(width: hasRepeatedTime || hasMinutes ? 60 : 42, alignment: .leading)
                     WeatherIconView(kind: hour.kind, isDay: hour.isDay)
                         .frame(width: 14, height: 14)
                     Spacer()
-                    if let probability = PrecipitationProbability.valid(hour.precipitationProbability) {
-                        if probability >= 20 {
-                            Text("\(Int(probability))%")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
-                        }
+                    if let probability = PrecipitationProbability.displayedInteger(PrecipitationProbability.starting(at: hour.date, in: weather.hours)) {
+                        Text("\(probability)%")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
+                            .accessibilityLabel(Text("表示時刻から1時間の降水確率\(probability)パーセント"))
                     } else {
                         Text("—")
                             .font(.system(size: 11, weight: .semibold))
-                            .accessibilityLabel(Text("降水確率は情報なし"))
+                            .accessibilityLabel(Text("表示時刻から1時間の降水確率は情報なし"))
                     }
                     Text(degrees(hour.temperature))
                         .font(.caption.weight(.semibold))

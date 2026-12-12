@@ -1,6 +1,8 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "地点を設定": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Set a location" } } } },
+    "天気の対象日時": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Weather data time" } } } },
     "データの出典と利用条件": {
       "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Data Sources and Terms" } } }
     },
@@ -350,6 +352,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Location access isn't allowed."
+          }
+        }
+      }
+    },
+    "天気の取得日時": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weather retrieved"
           }
         }
       }

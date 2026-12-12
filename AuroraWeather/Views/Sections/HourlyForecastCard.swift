@@ -4,6 +4,22 @@ import SwiftUI
 struct HourlyForecastCard: View {
     let weather: WeatherBundle
     let degrees: (Double) -> String
+    var now: Date = .now
+    var focusRequest: FocusRequest? = nil
+    @AccessibilityFocusState(for: .voiceOver) private var focusedHour: Date?
+
+    enum ScrollTarget { case columns }
+
+    /// The same peak can be opened again after swiping to a different column.
+    struct FocusRequest: Equatable {
+        let date: Date
+        private let id = UUID()
+
+        init(date: Date) {
+            self.date = date
+        }
+    }
+
     private var forecastCalendar: Calendar {
         var calendar = Calendar.current
         calendar.timeZone = weather.timeZone
@@ -13,7 +29,34 @@ struct HourlyForecastCard: View {
     static func hoursForDisplay(_ hours: [HourForecast], now: Date, calendar: Calendar) -> [HourForecast] {
         let originalCutoff = now.addingTimeInterval(-30 * 60)
         let currentHour = calendar.dateInterval(of: .hour, for: now)
-        return hours.filter { $0.date >= originalCutoff || currentHour?.contains($0.date) == true }
+        return HourForecast.orderedUnique(hours).filter { $0.date >= originalCutoff || currentHour?.contains($0.date) == true }
+    }
+
+    /// 24時間分を列にし、その次の時刻は最後の列の降水確率を求めるために残す。
+    static func columnsForDisplay(_ hours: [HourForecast], now: Date, calendar: Calendar) -> [HourForecast] {
+        guard let hourStart = calendar.dateInterval(of: .hour, for: now)?.start else { return [] }
+        let end = hourStart.addingTimeInterval(24 * 3600)
+        return hoursForDisplay(hours, now: now, calendar: calendar).filter { $0.date < end }
+    }
+
+    /// A peak already in progress can start at "now", partway through the displayed column.
+    static func focusableHour(containing date: Date, weather: WeatherBundle, now: Date) -> Date? {
+        var calendar = Calendar.current
+        calendar.timeZone = weather.timeZone
+        let columns = columnsForDisplay(weather.hours, now: now, calendar: calendar)
+        return columns.first {
+            $0.hasKnownDaylight && $0.date <= date && date < $0.date.addingTimeInterval(3600)
+                && PrecipitationProbability.starting(at: $0.date, in: weather.hours) != nil
+        }?.date
+    }
+
+    /// Compare absolute times so a change in local UTC offset does not hide gaps.
+    static func hasMissingHours(_ hours: [HourForecast], now: Date, calendar: Calendar) -> Bool {
+        guard let first = hours.first, let last = hours.last,
+              let start = calendar.dateInterval(of: .hour, for: now)?.start else { return false }
+        if zip(hours, hours.dropFirst()).contains(where: { pair in pair.1.date.timeIntervalSince(pair.0.date) > 3600 }) { return true }
+        let end = start.addingTimeInterval(24 * 3600)
+        return first.date >= start.addingTimeInterval(3600) || last.date < end.addingTimeInterval(-3600)
     }
 
     /// 「今」と表示してよいコマ。オフラインでキャッシュを見ているときは
@@ -27,18 +70,22 @@ struct HourlyForecastCard: View {
     static func accessibilityTimeLabel(
         isCurrentHour: Bool,
         date: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        offset: String? = nil
     ) -> String {
-        if isCurrentHour { return String(localized: "現在") }
         let dayLabel = date.monthDayLabel(in: timeZone)
-        let hourLabel = date.hourLabel(in: timeZone)
-        return String(localized: "\(dayLabel)、\(hourLabel)")
+        let hourLabel = ForecastTimeLabels.time(date, in: timeZone)
+        let label = isCurrentHour
+            ? String(localized: "現在の時間帯、\(dayLabel)、\(hourLabel)")
+            : String(localized: "\(dayLabel)、\(hourLabel)")
+        guard let offset else { return label }
+        return String(localized: "\(label)、\(offset)")
     }
 
-    /// 横へ送っても翌日の時刻と混同しないよう、先頭と現地の日付の変わり目に日付を添える。
-    static func startsNewDay(at index: Int, in hours: [HourForecast], timeZone: TimeZone) -> Bool {
+    /// 先頭、現地の日付が変わる列、傘の案内から開いた列に日付を添える。
+    static func showsDate(at index: Int, in hours: [HourForecast], timeZone: TimeZone, selectedDate: Date? = nil) -> Bool {
         guard hours.indices.contains(index) else { return false }
-        guard index > 0 else { return true }
+        if index == 0 || hours[index].date == selectedDate { return true }
         var calendar = Calendar.current
         calendar.timeZone = timeZone
         return !calendar.isDate(hours[index - 1].date, inSameDayAs: hours[index].date)
@@ -51,24 +98,49 @@ struct HourlyForecastCard: View {
 
     /// 予報値は低い確率も表示し、欠測とは区別する。
     static func precipitationText(_ probability: Double?) -> String {
-        guard let probability = validPrecipitationProbability(probability) else { return "—" }
-        return "\(Int(probability))%"
+        guard let probability = PrecipitationProbability.displayedInteger(probability) else { return "—" }
+        return "\(probability)%"
+    }
+
+    static var forecastExplanation: String {
+        String(localized: "気温・天気は各時刻、降水確率はその時刻から1時間の予報です。「今」は現在の時間帯を示します。")
     }
 
     static func precipitationAccessibilityText(base: String, probability: Double?) -> String {
-        guard let probability = validPrecipitationProbability(probability) else {
-            return String(localized: "\(base)、降水確率は情報なし")
+        guard let probability = PrecipitationProbability.displayedInteger(probability) else {
+            return String(localized: "\(base)、表示時刻から1時間の降水確率は情報なし")
         }
-        return String(localized: "\(base)、降水確率\(Int(probability))パーセント")
+        return String(localized: "\(base)、表示時刻から1時間の降水確率\(probability)パーセント")
+    }
+
+    static func accessibilityTemperature(_ formatted: String) -> String {
+        formatted == "--°" ? String(localized: "気温の情報なし") : formatted
     }
 
     var body: some View {
         // 表示時刻と配列を一度だけ確定し、日付の変わり目でも各列の判断を揃える。
-        let now = Date()
         let calendar = forecastCalendar
-        let displayedHours = Self.hoursForDisplay(weather.hours, now: now, calendar: calendar)
+        let candidateHours = Self.columnsForDisplay(weather.hours, now: now, calendar: calendar)
+        let displayedHours = candidateHours.filter(\.hasKnownDaylight)
         let currentHourIndex = Self.currentHourIndex(in: displayedHours, now: now, calendar: calendar)
+        let allDates = weather.hours.map(\.date)
+        let offsets = displayedHours.map { ForecastTimeLabels.repeatedTimeOffset($0.date, among: allDates, in: weather.timeZone) }
+        let hasRepeatedTime = offsets.contains { $0 != nil }
         GlassCard(title: "時間ごとの予報", systemImage: "clock") {
+            if Self.hasMissingHours(candidateHours, now: now, calendar: calendar) {
+                Text("一部の時間帯の予報がありません")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("weather.hourly.missingHours")
+            }
+            if candidateHours.contains(where: { !$0.hasKnownDaylight }) {
+                Text("昼夜を確認できない時間帯は表示していません")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("weather.hourly.unknownDaylight")
+            }
             if displayedHours.isEmpty {
                 Text("表示できる時間別予報がありません")
                     .font(.subheadline)
@@ -76,48 +148,99 @@ struct HourlyForecastCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 20) {
-                        ForEach(Array(displayedHours.enumerated()), id: \.element.id) { index, hour in
-                            let isNow = index == currentHourIndex
-                            VStack(spacing: 10) {
-                                // 非表示の列も同じ高さを確保し、時刻と気温の位置を揃える。
-                                Text(verbatim: hour.date.monthDayLabel(in: weather.timeZone))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.85))
-                                    .opacity(Self.startsNewDay(at: index, in: displayedHours, timeZone: weather.timeZone) ? 1 : 0)
-                                    .accessibilityHidden(true)
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(Array(displayedHours.enumerated()), id: \.element.date) { index, hour in
+                                let isNow = index == currentHourIndex
+                                let offset = offsets[index]
+                                let probability = PrecipitationProbability.starting(at: hour.date, in: weather.hours)
+                                VStack(spacing: 8) {
+                                    // 非表示の列も同じ高さを確保し、時刻と気温の位置を揃える。
+                                    Text(verbatim: hour.date.monthDayLabel(in: weather.timeZone))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                        .opacity(Self.showsDate(at: index, in: displayedHours, timeZone: weather.timeZone,
+                                                                selectedDate: focusRequest?.date) ? 1 : 0)
+                                        .accessibilityHidden(true)
 
-                                // 三項演算子の型は String に落ちるため、Text 任せでは翻訳されない。
-                                // ここだけ明示的に localized を通す。
-                                Text(isNow ? String(localized: "今") : hour.date.hourLabel(in: weather.timeZone))
-                                    .font(.footnote.weight(isNow ? .bold : .medium))
-                                    .foregroundStyle(.white.opacity(isNow ? 1 : 0.75))
+                                    // 三項演算子の型は String に落ちるため、Text 任せでは翻訳されない。
+                                    // ここだけ明示的に localized を通す。
+                                    Text(isNow ? String(localized: "今") : ForecastTimeLabels.time(hour.date, in: weather.timeZone))
+                                        .font(.footnote.weight(isNow ? .bold : .medium))
+                                        .foregroundStyle(.white.opacity(isNow ? 1 : 0.75))
+                                    if hasRepeatedTime {
+                                        Text(verbatim: offset ?? "UTC+0")
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.85))
+                                            .opacity(offset == nil ? 0 : 1)
+                                    }
 
-                                VStack(spacing: 3) {
-                                    WeatherIconView(kind: hour.kind, isDay: hour.isDay)
-                                        .frame(width: 26, height: 26)
+                                    VStack(spacing: 3) {
+                                        WeatherIconView(kind: hour.kind, isDay: hour.isDay)
+                                            .frame(width: 26, height: 26)
 
-                                    Text(verbatim: Self.precipitationText(hour.precipitationProbability))
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1.0))
+                                        Text(verbatim: Self.precipitationText(probability))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Color(red: 0.68, green: 0.92, blue: 1.0))
+                                    }
+
+                                    Text(degrees(hour.temperature))
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(.white)
                                 }
-
-                                Text(degrees(hour.temperature))
-                                    .font(.callout.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                .monospacedDigit()
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 6)
+                                .background {
+                                    if focusRequest?.date == hour.date {
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .fill(Color.indigo.opacity(0.36))
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 12).strokeBorder(Color(red: 0.62, green: 0.91, blue: 1), lineWidth: 1.4)
+                                            }
+                                    } else if isNow {
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .fill(Color.cyan.opacity(0.14))
+                                    }
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(accessibilityText(isCurrentHour: isNow, hour: hour, probability: probability, offset: offset))
+                                .accessibilityAddTraits(focusRequest?.date == hour.date ? .isSelected : [])
+                                .accessibilityFocused($focusedHour, equals: hour.date)
+                                .accessibilityIdentifier("weather.hourly.hour.\(hour.id)")
+                                .id(hour.date)
                             }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(accessibilityText(isCurrentHour: isNow, hour: hour))
-                            .accessibilityIdentifier("weather.hourly.hour.\(hour.id)")
                         }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
+                    .accessibilityIdentifier("weather.hourly.scroll")
+                    .onChange(of: focusRequest, initial: true) { _, request in
+                        guard let date = request?.date, displayedHours.contains(where: { $0.date == date }) else { return }
+                        reader.scrollTo(date, anchor: .center)
+                        focusedHour = date
+                    }
                 }
-                .accessibilityIdentifier("weather.hourly.scroll")
+                .id(ScrollTarget.columns)
             }
 
-            if displayedHours.contains(where: { Self.validPrecipitationProbability($0.precipitationProbability) == nil }) {
+            if !displayedHours.isEmpty {
+                Text(Self.forecastExplanation)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("weather.hourly.forecastExplanation")
+            }
+
+            if displayedHours.contains(where: { degrees($0.temperature) == "--°" }) {
+                Text("気温の情報なし")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("weather.hourly.missingTemperature")
+            }
+
+            if displayedHours.contains(where: { PrecipitationProbability.starting(at: $0.date, in: weather.hours) == nil }) {
                 Text("— 降水確率の情報なし")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.8))
@@ -126,14 +249,16 @@ struct HourlyForecastCard: View {
         }
     }
 
-    private func accessibilityText(isCurrentHour: Bool, hour: HourForecast) -> String {
+    private func accessibilityText(isCurrentHour: Bool, hour: HourForecast, probability: Double?, offset: String?) -> String {
         // 連結で組み立てると翻訳対象として抽出されないため、補間を含むキーにまとめる
         let timeLabel = Self.accessibilityTimeLabel(
             isCurrentHour: isCurrentHour,
             date: hour.date,
-            timeZone: weather.timeZone
+            timeZone: weather.timeZone,
+            offset: offset
         )
-        let base = String(localized: "\(timeLabel)、\(hour.kind.label)、\(degrees(hour.temperature))")
-        return Self.precipitationAccessibilityText(base: base, probability: hour.precipitationProbability)
+        let temperature = Self.accessibilityTemperature(degrees(hour.temperature))
+        let base = String(localized: "\(timeLabel)、\(hour.kind.label)、\(temperature)")
+        return Self.precipitationAccessibilityText(base: base, probability: probability)
     }
 }

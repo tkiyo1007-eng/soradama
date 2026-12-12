@@ -41,19 +41,10 @@ struct EventArtRenderTests {
             dateKey: "2026-11-24", kind: .clear, tempMax: 12, tempMin: 4, humidity: 55,
             precipProbability: nil, placeName: "", timeOfDay: .night
         )
-        let christmas = DailyOrb(
-            dateKey: "2026-12-10", kind: .clear, tempMax: 9, tempMin: 2, humidity: 55,
-            precipProbability: nil, placeName: "", timeOfDay: .night
-        )
         #expect(ritto.solarTerm == .ritto)
         #expect(fullMoon.moonPhase == .fullMoon)
         try await write(OrbView(orb: ritto, size: size, animated: false), to: "\(folder)/orb-ritto.png")
         try await write(OrbView(orb: fullMoon, size: size, animated: false), to: "\(folder)/orb-fullmoon.png")
-        try await write(
-            OrbView(orb: christmas, size: size, animated: false)
-                .seasonalOrbAccent(.christmas2026, size: size),
-            to: "\(folder)/orb-christmas.png"
-        )
     }
 
     /// 冬至から大寒のイベント用。SORADAMA_RENDER_MIDWINTER_ORBS に出力先のフォルダを渡す。
@@ -82,7 +73,6 @@ struct EventArtRenderTests {
     }
 
     /// 共有画像の見た目の確認用。SORADAMA_RENDER_SHARE_CARDS に出力先のフォルダを渡す。
-    /// テストの言語(xcodebuild -testLanguage)ごとに、飾りなし・クリスマスの2枚を書き出す。
     @Test("1日ぶんの共有カードを書き出す（指定時のみ）")
     func renderShareCards() async throws {
         guard let folder = ProcessInfo.processInfo.environment["SORADAMA_RENDER_SHARE_CARDS"] else { return }
@@ -93,7 +83,6 @@ struct EventArtRenderTests {
         )
         let view = OrbCollectionView()
         try await write(view.singleOrbShareCard(orb, decoration: nil), to: "\(folder)/share-\(lang)-plain.png")
-        try await write(view.singleOrbShareCard(orb, decoration: .christmas2026), to: "\(folder)/share-\(lang)-christmas.png")
     }
 
     /// ImageRenderer は大きなぼかしの影を段状に描くため、画面と同じ経路

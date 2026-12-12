@@ -11,6 +11,85 @@ import MapKit
 /// 静かな壊れ方をするため、画面を見ても気づけない。
 struct RadarTests {
 
+    @MainActor
+    @Test("取得失敗で古い雨雲オーバーレイを地図から外し再取得で入れ替える")
+    func mapRemovesOldOverlayWhenFrameDisappears() throws {
+        let old = RadarFrame(baseTime: "20261111000000", validTime: "20261111000000", isForecast: false)
+        let fresh = RadarFrame(baseTime: "20261111001000", validTime: "20261111001000", isForecast: false)
+        func view(_ frame: RadarFrame?) -> RadarMapView {
+            RadarMapView(place: SavedPlace(name: "QA", detail: "", latitude: 37.1, longitude: 138.2), frame: frame,
+                         onOverlayChange: { _, _ in }, onTileResult: { _, _, _, _ in })
+        }
+        let map = MKMapView()
+        let coordinator = view(old).makeCoordinator()
+        view(old).updateOverlay(on: map, coordinator: coordinator)
+        #expect(map.overlays.count == 1)
+        let oldOverlay = try #require(map.overlays.first as? JMANowcastTileOverlay)
+        let oldGeneration = coordinator.generation
+        view(nil).updateOverlay(on: map, coordinator: coordinator)
+        #expect(map.overlays.isEmpty)
+        #expect(coordinator.currentFrameID == nil)
+        #expect(coordinator.generation != oldGeneration)
+        view(fresh).updateOverlay(on: map, coordinator: coordinator)
+        #expect(map.overlays.count == 1)
+        let newOverlay = try #require(map.overlays.first as? JMANowcastTileOverlay)
+        #expect(newOverlay !== oldOverlay)
+        #expect(coordinator.currentFrameID == fresh.id)
+    }
+
+    @Test("順不同の実況・予測は時刻順になり、最新の実況から先へ進める")
+    func unorderedFramesAreChronologicalAndKeepKinds() async throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMddHHmmss"
+        let base = try #require(formatter.date(from: "20261107000000"))
+        let observation = (0..<12).map { index in
+            RadarService.TargetTime(basetime: formatter.string(from: base.addingTimeInterval(Double(index) * 300)),
+                                    validtime: formatter.string(from: base.addingTimeInterval(Double(index) * 300)))
+        }
+        let forecast = (0...12).map { index in
+            RadarService.TargetTime(basetime: observation.last!.basetime,
+                                    validtime: formatter.string(from: base.addingTimeInterval(Double(11 + index) * 300)))
+        }
+        let result = try await RadarService().fetchFrames { kind in
+            kind == "N1" ? observation.reversed() : forecast.reversed()
+        }
+        #expect(!result.missingObservation && !result.missingForecast)
+        #expect(result.items.count == 13)
+        #expect(result.items.map(\.date) == result.items.map(\.date).sorted())
+        let latestObservation = try #require(result.items.lastIndex(where: { !$0.isForecast }))
+        #expect(result.items[latestObservation].validTime == observation.last?.validtime)
+        let laterAreForecasts = result.items.dropFirst(latestObservation + 1).allSatisfy { $0.isForecast }
+        #expect(laterAreForecasts)
+        #expect(result.items.last?.validTime == forecast.last?.validtime)
+    }
+
+    @Test("実況か予測の一方が失敗しても取得できたコマを残す")
+    func partialFramesSurviveSourceFailure() async throws {
+        let sample = RadarService.TargetTime(basetime: "20261107000000", validtime: "20261107001000")
+        for missing in ["N1", "N2"] {
+            let result = try await RadarService().fetchFrames { kind in
+                if kind == missing { throw URLError(.timedOut) }
+                return [sample]
+            }
+            #expect(result.items.count == 1)
+            #expect(result.items[0].isForecast == (missing == "N1"))
+            #expect(result.missingObservation == (missing == "N1"))
+            #expect(result.missingForecast == (missing == "N2"))
+        }
+        let empty = try await RadarService().fetchFrames { kind in kind == "N1" ? [] : [sample] }
+        #expect(empty.missingObservation && !empty.missingForecast)
+        let both = try await RadarService().fetchFrames { _ in [sample] }
+        #expect(both.items.count == 2 && !both.missingObservation && !both.missingForecast)
+        await #expect(throws: (any Error).self) {
+            try await RadarService().fetchFrames { _ in throw URLError(.timedOut) }
+        }
+        await #expect(throws: (any Error).self) {
+            try await RadarService().fetchFrames { _ in [] }
+        }
+    }
+
     @Test("途中で切れた画像や破損したPNGは雨雲として扱わない")
     func rejectsIncompleteAndCorruptPNG() throws {
         let format = UIGraphicsImageRendererFormat()

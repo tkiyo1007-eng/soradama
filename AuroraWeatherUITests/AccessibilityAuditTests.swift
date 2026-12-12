@@ -212,6 +212,10 @@ final class AccessibilityAuditTests: XCTestCase {
         defer { app.terminate() }
         let content = element("weather.content", in: app)
         try requireExists(content, in: app, stage: "max-weather", timeout: 30)
+        let search = app.buttons[language == "ja" ? "都市を検索" : "Search cities"].firstMatch
+        try requireExists(search, in: app, stage: "max-toolbar", timeout: 10)
+        XCTAssertGreaterThanOrEqual(content.frame.minY, search.frame.maxY,
+                                    "最大文字ではスクロール内容を上部ボタンの下に表示する")
         let daily = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "weather.daily.row.")).firstMatch
         try requireExists(daily, in: app, stage: "max-daily-row", timeout: 30)
         try reveal(daily, scrolling: content, in: app, stage: "max-daily-visible")

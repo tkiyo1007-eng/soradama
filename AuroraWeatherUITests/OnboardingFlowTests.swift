@@ -1,17 +1,17 @@
 import XCTest
 
-/// Run on a dedicated Simulator. Launch arguments override the onboarding flag
-/// without deleting saved preferences, places, or orbs. No city search query or
-/// current-location request is issued by these tests.
+/// Run on a dedicated Simulator. Set SORADAMA_ISOLATED_ONBOARDING=1 to use
+/// the navigation-only fixture instead of the normal app startup path.
+/// No city search query, selection or current-location request is issued.
 @MainActor
 final class OnboardingFlowTests: XCTestCase {
     private let titles = [
-        "天気を取得できた日が、空玉になる",
+        "その日の空が、空玉になる",
         "集めて、ホーム画面にも飾れる",
         "あなたの空を教えてください"
     ]
     private let messages = [
-        "「自分の空」の天気を取得できたとき、端末の日付で1日1個の空玉が残ります",
+        "「自分の空」の天気と地点の今日の予報が揃うと、端末の日付で1日1個の空玉が残ります",
         "左上の玉からカレンダーを開くと、\n集めた空の振り返りと共有ができます",
         "現在地を使うか、都市を選んで\nあなたの空を決められます(あとから変更できます)"
     ]
@@ -164,7 +164,7 @@ final class OnboardingFlowTests: XCTestCase {
         let app = launchOnboarding(contentSize: "UICTContentSizeCategoryAccessibilityXXXL", language: "en")
         defer { app.terminate() }
         let englishTitles = [
-            "A successful weather update becomes an orb",
+            "The day's sky becomes an orb",
             "Collect your skies and keep one on your Home Screen",
             "Tell us where your sky is"
         ]
@@ -175,6 +175,11 @@ final class OnboardingFlowTests: XCTestCase {
             let expectation = XCTNSPredicateExpectation(predicate: predicate, object: title)
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
             reveal(title, in: app)
+            if page == 0 {
+                let message = app.staticTexts["onboarding.message"].firstMatch
+                XCTAssertTrue(message.label.contains("local forecast for today"), message.label)
+                XCTAssertTrue(message.label.contains("one orb"), message.label)
+            }
             attachScreenshot(app, named: "english-maximum-text-page-\(page + 1)")
             if page < 2 {
                 tapReachable(app.buttons["onboarding.next"], in: app)
@@ -191,8 +196,8 @@ final class OnboardingFlowTests: XCTestCase {
 
     private func launchOnboarding(contentSize: String, language: String = "ja") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = [
-            "-hasSeenOnboarding", "NO",
+        let isolated = ProcessInfo.processInfo.environment["SORADAMA_ISOLATED_ONBOARDING"] == "1"
+        app.launchArguments = (isolated ? ["-SoradamaQAOnboarding"] : ["-hasSeenOnboarding", "NO"]) + [
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", language == "ja" ? "ja_JP" : "en_US",
             "-UIPreferredContentSizeCategoryName", contentSize

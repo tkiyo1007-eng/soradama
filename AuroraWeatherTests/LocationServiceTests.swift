@@ -9,6 +9,31 @@ struct LocationServiceTests {
     private static var tokyo: CLLocation { CLLocation(latitude: 35.68, longitude: 139.76) }
     private static var paris: CLLocation { CLLocation(latitude: 48.85, longitude: 2.35) }
 
+    @Test("複数の位置が届いたら最新の有効な位置を選ぶ")
+    func newestUsableFixWins() {
+        let invalid = CLLocation(coordinate: Self.tokyo.coordinate, altitude: 0,
+                                 horizontalAccuracy: -1, verticalAccuracy: -1, timestamp: .now)
+        let older = Self.tokyo
+        let latest = Self.paris
+        #expect(LocationService.latestUsableLocation(in: [older, latest, invalid]) === latest)
+        #expect(LocationService.latestUsableLocation(in: [invalid]) == nil)
+        #expect(LocationService.latestUsableLocation(in: []) == nil)
+    }
+
+    @Test("前面復帰時は許可ダイアログを出さず測位もしない", arguments: [CLAuthorizationStatus.notDetermined, .restricted, .denied])
+    func passiveRequestRequiresExistingPermission(status: CLAuthorizationStatus) async {
+        let fixture = Fixture(statuses: [status])
+        defer { fixture.finish() }
+        do {
+            _ = try await fixture.service.currentLocation(allowPermissionRequest: false)
+            Issue.record("Unexpected location")
+        } catch {
+            #expect((error as? LocationError) == .denied)
+        }
+        #expect(fixture.clients[0].authorizationRequests == 0)
+        #expect(fixture.clients[0].locationRequests == 0)
+    }
+
     @Test("通常の位置取得は一度だけ開始し、成功後の重複応答を無視する")
     func successAndDuplicateEvents() async throws {
         let fixture = Fixture()

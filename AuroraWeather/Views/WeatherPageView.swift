@@ -5,74 +5,138 @@ struct WeatherPageView: View {
     let place: SavedPlace
     let viewModel: WeatherViewModel
     let onOpenCollection: () -> Void
+    let onChoosePlace: (() -> Void)?
     let onOpenRadar: () -> Void
+    private let orbStore: OrbStore
 
-    @State private var scrollOffset: CGFloat = 0
+    @State private var hourlyFocus: HourlyForecastCard.FocusRequest?
     /// 最初の1回は説明を厚くし、価値が伝わった後は天気情報を押し下げない高さにする。
     @AppStorage("soradama.todayOrbCard.hasOpened") private var hasOpenedTodayOrbCard = false
-    /// カード類を下から順番に登場させる演出用のフラグ
-    @State private var cardsAppeared = false
+    @State private var cacheExpiryRevision = 0
+    @State private var clockChangeRevision = 0
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @Environment(\.seasonalContext) private var seasonal
-
-    private var collapseProgress: Double {
-        (Double(-scrollOffset) / 140).clamped(to: 0...1)
-    }
+    @Environment(\.scenePhase) private var scenePhase
 
     init(
         place: SavedPlace,
         viewModel: WeatherViewModel,
         onOpenRadar: @escaping () -> Void,
-        onOpenCollection: @escaping () -> Void = {}
+        onOpenCollection: @escaping () -> Void = {},
+        onChoosePlace: (() -> Void)? = nil,
+        orbStore: OrbStore = .shared
     ) {
         self.place = place
         self.viewModel = viewModel
+        self.onChoosePlace = onChoosePlace
         self.onOpenRadar = onOpenRadar
         self.onOpenCollection = onOpenCollection
+        self.orbStore = orbStore
     }
 
     var body: some View {
+        let _ = cacheExpiryRevision
         Group {
             if let weather = viewModel.bundles[place.id] {
-                content(weather)
+                let expiry = viewModel.cachedWeatherDeadlines[place.id] ?? weather.displayDeadline
+                let now = Date()
+                let savedAt = viewModel.cachedWeatherSavedAt[place.id]
+                let availableAt = max(savedAt ?? .distantPast,
+                                      weather.fetchedAt.addingTimeInterval(-WeatherService.maximumFutureOffset))
+                let timeMismatch = !WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: now)
+                    || (savedAt.map { $0 > now } ?? false)
+                Group {
+                    if weather.canDisplay(at: now, deadline: expiry, savedAt: savedAt) {
+                        content(weather)
+                    } else {
+                        let expiryTitle = viewModel.cachedBundleIDs.contains(place.id)
+                            ? String(localized: "保存済みの天気の表示期限が切れました")
+                            : String(localized: "天気の表示期限が切れました")
+                        ErrorStateView(
+                            message: timeMismatch
+                                ? WeatherServiceError.currentTimeMismatch.soradamaMessage
+                                : String(localized: "更新して最新の天気を確認してください。"),
+                            isLoading: viewModel.loadingIDs.contains(place.id),
+                            placeName: place.name,
+                            title: timeMismatch
+                                ? String(localized: "天気の時刻を確認してください")
+                                : expiryTitle
+                        ) {
+                            Task { await viewModel.ensureLoaded(place.id, force: true) }
+                        }
+                    }
+                }
+                .task(id: CacheDisplaySchedule(availableAt: availableAt, expiry: expiry, clockRevision: clockChangeRevision)) {
+                    // Keep the future-offset comparison on the safe side of
+                    // floating-point rounding at the exact boundary.
+                    for boundary in [availableAt.addingTimeInterval(0.01), expiry].sorted() {
+                        guard boundary > now else { continue }
+                        while boundary > Date() && !Task.isCancelled {
+                            do { try await Task.sleep(for: .seconds(boundary.timeIntervalSinceNow)) }
+                            catch { return }
+                        }
+                        guard !Task.isCancelled else { return }
+                        cacheExpiryRevision += 1
+                        viewModel.refreshCachedDisplay()
+                    }
+                }
             } else if let message = viewModel.errors[place.id] {
-                ErrorStateView(
-                    message: message,
-                    isLoading: viewModel.loadingIDs.contains(place.id)
-                ) {
-                    Task { await viewModel.ensureLoaded(place.id, force: true) }
+                if viewModel.needsPrimaryLocation && place.id == viewModel.pages.first?.id {
+                    MissingLocationErrorView(message: message, viewModel: viewModel)
+                } else {
+                    ErrorStateView(message: message, isLoading: viewModel.loadingIDs.contains(place.id), placeName: place.name) {
+                        Task { await viewModel.ensureLoaded(place.id, force: true) }
+                    }
                 }
             } else {
                 LoadingStateView()
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                clockChangeRevision += 1
+                cacheExpiryRevision += 1
+                viewModel.refreshCachedDisplay()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            clockChangeRevision += 1
+            cacheExpiryRevision += 1
+            viewModel.refreshCachedDisplay()
+        }
     }
 
     private func content(_ weather: WeatherBundle) -> some View {
+        ScrollViewReader { reader in
+            forecastScrollView(weather, reader: reader)
+        }
+    }
+
+    private func forecastScrollView(_ weather: WeatherBundle, reader: ScrollViewProxy) -> some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: PageScrollOffsetKey.self,
-                        value: proxy.frame(in: .named("weatherScroll")).minY
-                    )
+                TimelineView(.everyMinute) { context in
+                    CollapsingWeatherHeader { collapseProgress in
+                        CurrentHeaderView(
+                            units: viewModel.units,
+                            placeName: place.name,
+                            isCurrentLocation: place.isCurrentLocation,
+                            weather: weather,
+                            degrees: viewModel.degrees,
+                            collapseProgress: collapseProgress,
+                            now: context.date,
+                            isCached: viewModel.cachedBundleIDs.contains(place.id),
+                            showsLastKnownLocation: viewModel.showsLastKnownLocation,
+                            onChoosePlace: onChoosePlace,
+                            onShowHour: { date in
+                                hourlyFocus = .init(date: date)
+                                reader.scrollTo(HourlyForecastCard.ScrollTarget.columns, anchor: .center)
+                            }
+                        )
+                    }
                 }
-                .frame(height: 0)
-
-                CurrentHeaderView(
-                    placeName: place.name,
-                    isCurrentLocation: place.isCurrentLocation,
-                    weather: weather,
-                    degrees: viewModel.degrees,
-                    collapseProgress: collapseProgress
-                )
-                .padding(.top, 54)
-
-                if viewModel.errors[place.id] == nil {
-                    WeatherDataTimeStamp(date: weather.fetchedAt, timeZone: weather.timeZone)
-                        .padding(.horizontal, 16)
-                }
+                .padding(.top, 14)
 
                 if let message = viewModel.errors[place.id] {
                     OfflineBanner(
@@ -87,53 +151,95 @@ struct WeatherPageView: View {
                 }
 
                 Group {
-                    if let orb = OrbStore.shared.orb(for: Date()),
-                       TodayOrbCardPolicy.shouldShow(
-                           pageID: place.id,
-                           primaryPageID: viewModel.pages.first?.id,
-                           hasTodayOrb: true
-                       ) {
-                        TodayOrbCard(
-                            orb: orb,
-                            streak: OrbStore.shared.streak,
-                            recordedCount: OrbStore.shared.orbs.count,
-                            isExpanded: !hasOpenedTodayOrbCard,
-                            decoration: seasonal.decoration(for: orb)
-                        ) {
-                            hasOpenedTodayOrbCard = true
-                            onOpenCollection()
-                        }
-                        .revealed(cardsAppeared, order: 0, reduceMotion: reduceMotion)
-                    } else if let event = seasonal.event,
-                              place.id == viewModel.pages.first?.id,
-                              !viewModel.loadingIDs.contains(place.id) {
-                        // 期間中でも、今日の玉が無い(通信失敗・保存済みの天気だけ)日は
-                        // 記録済みと見せず、記録される条件と取り直し方だけを案内する。
-                        SeasonalRecordHint(event: event)
-                            .revealed(cardsAppeared, order: 0, reduceMotion: reduceMotion)
+                    // 傘の案内に続けて、選択地点の時間別予報を見せる。
+                    // 今日の空玉は記録時の天気なので、予報の後に分けて置く。
+                    TimelineView(.everyMinute) { context in
+                        hourlyForecast(weather, now: context.date)
                     }
 
-                    HourlyForecastCard(weather: weather, degrees: viewModel.degrees)
-                        .revealed(cardsAppeared, order: 1, reduceMotion: reduceMotion)
+                    // Keep the orb, waiting message and recording hint on the same device day.
+                    TimelineView(OrbDayTimelineSchedule()) { context in
+                        if let pending = viewModel.orbWaiting {
+                            if let waiting = pending.visible(
+                                pageID: place.id,
+                                primaryPlaceID: viewModel.pages.first?.id,
+                                now: context.date,
+                                hasTodayOrb: orbStore.orb(for: context.date) != nil
+                            ) {
+                                OrbWaitingCard(presentation: waiting)
+                            }
+                        }
+                        if let orb = orbStore.orb(for: context.date),
+                           TodayOrbCardPolicy.shouldShow(
+                               pageID: place.id,
+                               primaryPageID: viewModel.pages.first?.id,
+                               hasTodayOrb: true
+                           ) {
+                            Group {
+                                if seasonal.winterOrbScene(for: weather) != nil {
+                                    todayOrbLink
+                                } else {
+                                    TodayOrbCard(
+                                        orb: orb,
+                                        streak: orbStore.streak(at: context.date),
+                                        recordedCount: orbStore.orbs.count,
+                                        isExpanded: !hasOpenedTodayOrbCard,
+                                        isDay: weather.isDay,
+                                        decoration: seasonal.decoration(for: orb)
+                                    ) {
+                                        hasOpenedTodayOrbCard = true
+                                        onOpenCollection()
+                                    }
+                                }
+                            }
+                        } else if let event = seasonal.event,
+                                  place.id == viewModel.pages.first?.id,
+                                  viewModel.orbWaiting?.visible(
+                                      pageID: place.id,
+                                      primaryPlaceID: viewModel.pages.first?.id,
+                                      now: context.date,
+                                      hasTodayOrb: orbStore.orb(for: context.date) != nil
+                                  ) == nil,
+                                  !viewModel.loadingIDs.contains(place.id) {
+                            // 期間中でも、今日の玉が無い(通信失敗・保存済みの天気だけ)日は
+                            // 記録済みと見せず、記録される条件と取り直し方だけを案内する。
+                            SeasonalRecordHint(event: event)
+                        }
+                    }
 
                     // 気象庁の高解像度レーダーは日本周辺限定。
-                    // 時間別予報のすぐ後に置き、雨の確認へ早く進めるようにする。
                     if RadarService.isCovered(latitude: place.latitude, longitude: place.longitude) {
                         RadarCardButton(action: onOpenRadar)
-                            .revealed(cardsAppeared, order: 2, reduceMotion: reduceMotion)
+                    } else {
+                        GlassCard(title: "雨雲レーダー", systemImage: "cloud.rain") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("この地域の雨雲レーダーはありません")
+                                    .font(.callout.weight(.medium))
+                                Text("雨雲レーダーは気象庁のデータを使っているため、\n日本とその周辺だけに対応しています")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .accessibilityIdentifier("weather.radar.unavailable")
                     }
 
-                    DailyForecastCard(weather: weather, degrees: viewModel.degrees)
-                        .revealed(cardsAppeared, order: 3, reduceMotion: reduceMotion)
+                    TimelineView(.everyMinute) { context in
+                        DailyForecastCard(weather: weather, degrees: viewModel.degrees, now: context.date)
+                    }
 
-                    DetailsGrid(weather: weather, degrees: viewModel.degrees, units: viewModel.units)
-                        .revealed(cardsAppeared, order: 4, reduceMotion: reduceMotion)
+                    TimelineView(.everyMinute) { context in
+                        DetailsGrid(weather: weather, degrees: viewModel.degrees, units: viewModel.units, now: context.date)
+                    }
 
-                    TemperatureChartCard(weather: weather, units: viewModel.units)
-                        .revealed(cardsAppeared, order: 5, reduceMotion: reduceMotion)
+                    TimelineView(.everyMinute) { context in
+                        TemperatureChartCard(weather: weather, units: viewModel.units, now: context.date)
+                    }
 
                     VStack(spacing: 3) {
-                        Text("天気データの時刻: \(weather.fetchedAt.timeLabel(in: weather.timeZone))")
+                        Text("天気の対象日時: \(OfflineBanner.fetchedAtLabel(weather.fetchedAt, timeZone: weather.timeZone, locale: locale))")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("weather.footer.dataTimeStamp")
                         WeatherAttributionFooter()
                             .foregroundStyle(Color(red: 0.72, green: 0.86, blue: 1.0))
                             .tint(Color(red: 0.72, green: 0.86, blue: 1.0))
@@ -148,11 +254,12 @@ struct WeatherPageView: View {
                         }
                     }
                     .font(.caption2)
-                    // 出典と更新時刻は読めてほしいので、紺の空でも 4.5:1 を保つ明るさにする
-                    .foregroundStyle(.white.opacity(0.6))
+                    // 明るい空でも出典と取得日時を読みやすくする。
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .revealed(cardsAppeared, order: 6, reduceMotion: reduceMotion)
+                    .background(.black.opacity(0.70), in: RoundedRectangle(cornerRadius: 12))
                 }
                 .padding(.horizontal, 16)
             }
@@ -160,25 +267,55 @@ struct WeatherPageView: View {
         }
         .accessibilityIdentifier("weather.content")
         .coordinateSpace(name: "weatherScroll")
-        .onPreferenceChange(PageScrollOffsetKey.self) { value in
-            scrollOffset = value
-        }
         .refreshable {
             Haptics.soft()
             await viewModel.ensureLoaded(place.id, force: true)
         }
-        .onAppear {
-            guard !cardsAppeared else { return }
-            if reduceMotion {
-                cardsAppeared = true
-            } else {
-                // ヘッダーの気温が立ち上がった直後にカードが続くよう、少し遅らせる
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    cardsAppeared = true
-                }
-            }
-        }
+        .onChange(of: place) { _, _ in hourlyFocus = nil }
+        .onDisappear { hourlyFocus = nil }
     }
+
+    private func hourlyForecast(_ weather: WeatherBundle, now: Date) -> some View {
+        let invalidRequest: HourlyForecastCard.FocusRequest? = hourlyFocus.flatMap { request in
+            let target = UmbrellaForecast(weather: weather, now: now).linkedHour(in: weather)
+            return target == request.date ? nil : request
+        }
+        return HourlyForecastCard(weather: weather, degrees: viewModel.degrees, now: now,
+                                  focusRequest: invalidRequest == nil ? hourlyFocus : nil)
+            .onChange(of: invalidRequest, initial: true) { _, invalid in
+                // 元の予報に戻っても、以前の選択を復活させない。
+                if let invalid, hourlyFocus == invalid { hourlyFocus = nil }
+            }
+    }
+
+    private var todayOrbLink: some View {
+        Button(action: onOpenCollection) {
+            HStack(spacing: 12) {
+                Text("今日の空玉を見る")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(DaylightPalette.ink)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(DaylightPalette.glass, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SkyPress())
+        .accessibilityHint("今日の空玉を開きます。共有もできます")
+        .accessibilityIdentifier("weather.todayOrb")
+    }
+}
+
+private struct CacheDisplaySchedule: Hashable {
+    let availableAt: Date
+    let expiry: Date
+    let clockRevision: Int
 }
 
 // MARK: - 今日の空玉
@@ -187,60 +324,38 @@ struct WeatherPageView: View {
 /// 初回だけ少し詳しく伝え、開いた後はコンパクトにして予報の閲覧を妨げない。
 struct TodayOrbCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.seasonalContext) private var seasonal
 
     let orb: DailyOrb
     let streak: Int
     let recordedCount: Int
     let isExpanded: Bool
+    var isDay = false
     /// 開催中の今日の玉だけ、その行事。期間の一言と控えめな光を添える。
     var decoration: SeasonalEvent? = nil
     let action: () -> Void
 
-    private var showsAutumnPresentation: Bool {
-        seasonal.isNovemberAccent && orb.dateKey.hasPrefix("2026-11-") && orb.season == .autumn
+    /// 保存形式や空玉の生成規則は変えず、現在の実況との違いを伝える。
+    static var forecastExplanation: String {
+        String(localized: "予報の記録です。今の天気と異なることがあります。")
     }
+
+    static func recordedTimeLabel(_ timeOfDay: TimeOfDay) -> String {
+        String(localized: "記録時の時間帯：\(timeOfDay.label)")
+    }
+
+    private var usesDaylight: Bool { isDay && decoration == nil }
+    private var ink: Color { usesDaylight ? DaylightPalette.ink : .white }
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 12) {
-            if showsAutumnPresentation {
-                NovemberWeatherOrb(orb: orb, size: 150, enabled: seasonal.isNovemberAccent)
-                    .seasonalOrbAccent(decoration, size: 150)
-                    .novemberOrbAccent(true, size: 150)
-                    .overlay {
-                        if NovemberSkyBackground.artwork(for: orb, enabled: seasonal.isNovemberAccent) == nil && (orb.kind != .clear || (orb.timeOfDay != .day && orb.timeOfDay != .dusk) || orb.isMilestone) {
-                            Image("AutumnGlass")
-                                .resizable()
-                                .frame(width: 158, height: 158)
-                                .opacity(0.75)
-                                .accessibilityHidden(true)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .background {
-                        Circle()
-                            .fill(Color.orange.opacity(0.20))
-                            .blur(radius: 28)
-                            .padding(-18)
-                    }
-                    .accessibilityHidden(true)
-                    .padding(.top, 8)
-            }
             HStack(
                 alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center,
                 spacing: 14
             ) {
-                if !showsAutumnPresentation {
-                    OrbView(orb: orb, size: orbSize)
-                    .seasonalOrbAccent(decoration, size: orbSize)
-                    .accessibilityHidden(true)
-                }
-
                 VStack(alignment: .leading, spacing: isExpanded ? 5 : 3) {
                     Text("今日の空玉")
                         .font(isExpanded ? .headline : .subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
 
                     skyDescriptionLayout {
                         Text(orb.kind.label)
@@ -248,18 +363,24 @@ struct TodayOrbCard: View {
                             Text(verbatim: "·")
                                 .accessibilityHidden(true)
                         }
-                        Text(orb.timeOfDay.skyLabel)
+                        Text(Self.recordedTimeLabel(orb.timeOfDay))
                     }
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(ink.opacity(0.72))
                     .fixedSize(horizontal: false, vertical: true)
+
+                    Text(Self.forecastExplanation)
+                        .font(.caption)
+                        .foregroundStyle(ink.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("weather.todayOrb.forecastExplanation")
 
                     Text(TodayOrbCardPolicy.progressMessage(
                         totalOrbCount: recordedCount,
                         streak: streak
                     ))
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(Color(red: 0.72, green: 0.86, blue: 1.0))
+                        .foregroundStyle(usesDaylight ? DaylightPalette.accent : Color(red: 0.72, green: 0.86, blue: 1.0))
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let decoration {
@@ -272,7 +393,7 @@ struct TodayOrbCard: View {
                     if isExpanded {
                         Label("タップして今日の空玉を見る・共有する", systemImage: "square.and.arrow.up")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(ink.opacity(0.82))
                             .padding(.top, 2)
                     }
                 }
@@ -282,21 +403,16 @@ struct TodayOrbCard: View {
                 if !dynamicTypeSize.isAccessibilitySize {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(ink.opacity(0.55))
                         .accessibilityHidden(true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            }
             .padding(isExpanded ? 16 : 13)
             .background(
                 decoration?.cardBackground
                     ?? LinearGradient(
-                        colors: showsAutumnPresentation ? [
-                            Color(red: 0.08, green: 0.12, blue: 0.25).opacity(0.96),
-                            Color(red: 0.22, green: 0.20, blue: 0.31).opacity(0.96),
-                            Color(red: 0.34, green: 0.22, blue: 0.23).opacity(0.93),
-                        ] : [
+                        colors: usesDaylight ? [.white, DaylightPalette.sky] : [
                             Color(red: 0.18, green: 0.20, blue: 0.42).opacity(0.92),
                             Color(red: 0.12, green: 0.16, blue: 0.34).opacity(0.92),
                         ],
@@ -315,7 +431,7 @@ struct TodayOrbCard: View {
             // plainスタイルでも、文字の間や余白を含むカード全体を押せるようにする。
             .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SkyPress())
         .accessibilityElement(children: .combine)
         .accessibilityHint("今日の空玉を開きます。共有もできます")
         .accessibilityIdentifier("weather.todayOrb")
@@ -327,34 +443,23 @@ struct TodayOrbCard: View {
             : AnyLayout(HStackLayout(spacing: 5))
     }
 
-    private var orbSize: CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? 50 : (isExpanded ? 68 : 50)
-    }
 }
 
-// MARK: - 登場アニメーション
+/// Keep scroll updates inside the header. The chart and all ten days need
+/// no new forecasts or layout passes when the user scrolls by another point.
+private struct CollapsingWeatherHeader: View {
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var fold = 0.0
+    let header: (Double) -> CurrentHeaderView
 
-private extension View {
-    /// カードを下からふわっと登場させる。`order` の順に少し遅れて現れることで、
-    /// 画面を開いたときに一枚ずつ積み上がるような印象になる。
-    func revealed(_ isVisible: Bool, order: Int, reduceMotion: Bool = false) -> some View {
-        // 「動きを減らす」設定ではスライドインもフェードもさせない
-        opacity(isVisible || reduceMotion ? 1 : 0)
-            .offset(y: (isVisible || reduceMotion) ? 0 : 18)
-            .animation(
-                reduceMotion
-                    ? nil
-                    : .spring(response: 0.5, dampingFraction: 0.85)
-                        .delay(Double(order) * 0.06),
-                value: isVisible
-            )
-    }
-}
-
-private struct PageScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    var body: some View {
+        let expanded = type.isAccessibilitySize
+        header(expanded ? 0 : fold)
+            .onGeometryChange(for: Double.self) { proxy in
+                guard !expanded else { return 0 }
+                let y = proxy.frame(in: .named("weatherScroll")).minY
+                return Double((14 - y) / 140).clamped(to: 0...1)
+            } action: { fold = $0 }
     }
 }
 
@@ -363,22 +468,42 @@ private struct PageScrollOffsetKey: PreferenceKey {
 /// データに付いた時刻を表示する。通信完了時刻や観測時刻とは断定しない。
 struct WeatherDataTimeStamp: View {
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var textSize
     let date: Date
     let timeZone: TimeZone
+    var isDay = false
+    var besidePlace = false
 
     var body: some View {
-        Text("天気データの時刻: \(OfflineBanner.fetchedAtLabel(date, timeZone: timeZone, locale: locale))")
-            .font(.caption)
-            .foregroundStyle(.white.opacity(0.8))
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("weather.dataTimeStamp")
+        let value = OfflineBanner.fetchedAtLabel(date, timeZone: timeZone, locale: locale)
+        let label = Text("天気の対象日時: \(value)")
+        return Group {
+            if textSize.isAccessibilitySize {
+                let day = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted, locale: locale, timeZone: timeZone))
+                let clock = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone))
+                Text("天気の日時\n\(day)\n\(clock)")
+                    .accessibilityLabel(label)
+            } else if besidePlace {
+                Text("天気の対象日時\n\(value)")
+                    .fontWeight(.medium)
+                    .lineSpacing(3)
+                    .accessibilityLabel(label)
+            } else {
+                label
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(isDay ? DaylightPalette.ink : .white)
+        .multilineTextAlignment(besidePlace ? .trailing : .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: besidePlace ? .trailing : .leading)
+        .accessibilityIdentifier("weather.dataTimeStamp")
     }
 }
 
 struct OfflineBanner: View {
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let fetchedAt: Date
     let timeZone: TimeZone
@@ -389,15 +514,21 @@ struct OfflineBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Label("天気を更新できませんでした", systemImage: "exclamationmark.circle")
-                    .font(.callout.weight(.semibold))
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Text("天気を更新できませんでした")
+                    } else {
+                        Label("天気を更新できませんでした", systemImage: "exclamationmark.circle")
+                    }
+                }
+                .font(.callout.weight(.semibold))
                 Text("保存済みの天気を表示しています")
                     .font(.callout)
-                Text("天気データの時刻: \(Self.fetchedAtLabel(fetchedAt, timeZone: timeZone, locale: locale))")
+                Text("天気の対象日時: \(Self.fetchedAtLabel(fetchedAt, timeZone: timeZone, locale: locale))")
                     .font(.caption)
                 Text(message)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white)
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
@@ -408,7 +539,7 @@ struct OfflineBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color.orange.opacity(0.22), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(red: 0.22, green: 0.16, blue: 0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color.orange.opacity(0.4), lineWidth: 0.8)
@@ -418,11 +549,7 @@ struct OfflineBanner: View {
 
     /// 日をまたぐ保存済みの天気も区別できるよう、データの時刻を地点の日時で示す。
     nonisolated static func fetchedAtLabel(_ date: Date, timeZone: TimeZone, locale: Locale) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate("yMMMdjmm")
-        return formatter.string(from: date)
+        ForecastTimeLabels.dateTime(date, in: timeZone, locale: locale)
     }
 }
 
@@ -430,6 +557,7 @@ private struct WeatherRetryButton: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let isLoading: Bool
+    var title: String = String(localized: "再試行")
     let retry: () -> Void
 
     var body: some View {
@@ -444,7 +572,7 @@ private struct WeatherRetryButton: View {
                         .tint(.white)
                         .accessibilityHidden(true)
                 }
-                Text(isLoading ? String(localized: "取得中…") : String(localized: "再試行"))
+                Text(isLoading ? String(localized: "取得中…") : title)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.callout.weight(.semibold))
@@ -491,8 +619,9 @@ struct RadarCardButton: View {
 struct LoadingStateView: View {
     var body: some View {
         VStack(spacing: 16) {
-            WeatherIconView(kind: .partlyCloudy, isDay: true)
-                .frame(width: 56, height: 56)
+            ProgressView()
+                .tint(.white)
+                .accessibilityHidden(true)
             Text("天気を取得しています…")
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.85))
@@ -501,9 +630,34 @@ struct LoadingStateView: View {
     }
 }
 
+/// Keeps the location request in flight until it finishes, avoiding duplicate requests.
+struct MissingLocationErrorView: View {
+    let message: String
+    let viewModel: WeatherViewModel
+    @State private var isLocating = false
+
+    var body: some View {
+        ErrorStateView(
+            message: [viewModel.locationSelectionError, message].compactMap { $0 }.joined(separator: "\n"),
+            isLoading: isLocating,
+            retryTitle: String(localized: "現在地を使う")
+        ) {
+            guard !isLocating else { return }
+            isLocating = true
+            Task {
+                defer { isLocating = false }
+                _ = await viewModel.useCurrentLocation()
+            }
+        }
+    }
+}
+
 struct ErrorStateView: View {
     let message: String
     let isLoading: Bool
+    var placeName: String?
+    var retryTitle: String = String(localized: "再試行")
+    var title: String = String(localized: "天気を取得できませんでした")
     let retry: () -> Void
 
     var body: some View {
@@ -515,13 +669,18 @@ struct ErrorStateView: View {
                         .imageScale(.large)
                         .foregroundStyle(.white.opacity(0.9))
                         .accessibilityHidden(true)
-                    Text("天気を取得できませんでした")
+                    if let placeName {
+                        Text(verbatim: placeName)
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                    }
+                    Text(title)
                         .font(.headline)
                         .foregroundStyle(.white)
                     Text(message)
                         .font(.callout)
                         .foregroundStyle(.white.opacity(0.85))
-                    WeatherRetryButton(isLoading: isLoading, retry: retry)
+                    WeatherRetryButton(isLoading: isLoading, title: retryTitle, retry: retry)
                 }
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

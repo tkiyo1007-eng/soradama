@@ -72,7 +72,7 @@ final class LocationService {
         self.waitForTimeout = waitForTimeout
     }
 
-    func currentLocation() async throws -> CLLocation {
+    func currentLocation(allowPermissionRequest: Bool = true) async throws -> CLLocation {
         try Task.checkCancellation()
         if let current = request, current.cancellation.isCancelled {
             finish(current.id, with: .failure(CancellationError()))
@@ -99,11 +99,17 @@ final class LocationService {
                                   continuation: continuation, timeout: timeout)
                 switch client.authorizationStatus {
                 case .notDetermined:
-                    client.requestWhenInUseAuthorization()
+                    if allowPermissionRequest {
+                        client.requestWhenInUseAuthorization()
+                    } else {
+                        finish(id, with: .failure(LocationError.denied))
+                    }
                 case .denied, .restricted:
                     finish(id, with: .failure(LocationError.denied))
-                default:
+                case .authorizedAlways, .authorizedWhenInUse:
                     requestLocation(for: id)
+                @unknown default:
+                    finish(id, with: .failure(LocationError.unavailable))
                 }
             }
         } onCancel: {
@@ -114,6 +120,12 @@ final class LocationService {
         }
         try Task.checkCancellation()
         return location
+    }
+
+    // Core Location supplies a batch in chronological order. Earlier fixes can
+    // belong to the city the user just left.
+    nonisolated static func latestUsableLocation(in locations: [CLLocation]) -> CLLocation? {
+        locations.last { $0.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid($0.coordinate) }
     }
 
     private func receive(_ event: LocationRequestEvent, for id: UUID) {
@@ -203,7 +215,7 @@ private final class CoreLocationRequestClient: NSObject, LocationRequestClient, 
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let location = locations.first
+        let location = LocationService.latestUsableLocation(in: locations)
         Task { @MainActor [weak self] in
             self?.emit(.location(location))
         }

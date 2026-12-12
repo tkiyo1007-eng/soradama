@@ -4,6 +4,49 @@ import XCTest
 /// テストデータだけを扱う新規Simulatorでのみ実行する。
 @MainActor
 final class RadarProductCaptureTests: XCTestCase {
+    /// Uses the in-memory presentation fixture; only public radar and map data are requested.
+    func testCaptureRadarFromIsolatedPresentation() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SORADAMA_SYNTHETIC_RADAR_CAPTURE"] == "1", "明示した撮影時のみ")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let english = ProcessInfo.processInfo.environment["SORADAMA_RADAR_ARTWORK_EN"] == "1"
+        app.launchArguments = ["-SoradamaQAPresentation", "-AppleLanguages", english ? "(en)" : "(ja)", "-AppleLocale", english ? "en_US" : "ja_JP"]
+        if ProcessInfo.processInfo.environment["SORADAMA_RADAR_ARTWORK"] == "1" {
+            app.launchArguments.append("-SoradamaQARadarArtwork")
+        }
+        app.launch(); defer { app.terminate() }
+        if ProcessInfo.processInfo.environment["SORADAMA_RADAR_ARTWORK"] == "1" {
+            XCTAssertTrue(app.maps.firstMatch.waitForExistence(timeout: 30))
+            XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 60))
+            XCTAssertTrue(app.buttons[english ? "Source: Japan Meteorological Agency, High-resolution Precipitation Nowcasts" : "出典: 気象庁 高解像度降水ナウキャスト"].exists)
+            sleep(20)
+            XCTAssertFalse(app.staticTexts["radar.tile.warning"].exists)
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = english ? "radar-store-artwork-candidate-en" : "radar-store-artwork-candidate"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            return
+        }
+        let scroll = app.scrollViews["weather.content"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 20))
+        let radar = app.buttons["雨雲レーダーを開く"]
+        for _ in 0..<12 {
+            if radar.exists && radar.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(radar.exists && radar.isHittable)
+        radar.tap()
+        XCTAssertTrue(app.maps.firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["出典: 気象庁 高解像度降水ナウキャスト"].exists)
+        sleep(20)
+        XCTAssertFalse(app.staticTexts["radar.tile.warning"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "isolated-product-radar"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testCaptureFromProduct() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SORADAMA_RADAR_PRODUCT_CAPTURE"] == "1", "専用Simulatorの撮影時のみ")
         continueAfterFailure = false

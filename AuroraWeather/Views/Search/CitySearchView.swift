@@ -1,5 +1,31 @@
 import SwiftUI
 
+/// 検索結果とマイシティに同じ都市が並んでも、押した行だけが取得中になる。
+struct CitySelectionProgress {
+    enum Row: Equatable {
+        case currentLocation
+        case searchResult(Int)
+        case savedCity(String)
+    }
+
+    private(set) var row: Row?
+    private var requestID: UUID?
+
+    mutating func begin(_ row: Row) -> UUID? {
+        guard self.row == nil else { return nil }
+        let id = UUID()
+        self.row = row
+        requestID = id
+        return id
+    }
+
+    mutating func finish(_ id: UUID) -> Bool {
+        guard requestID == id else { return false }
+        self = Self()
+        return true
+    }
+}
+
 /// 都市検索 + 保存地点の管理シート
 struct CitySearchView: View {
     enum Purpose: Equatable {
@@ -15,10 +41,16 @@ struct CitySearchView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
-    @State private var search = CitySearchModel()
-    @State private var isSelecting = false
+    @State private var search: CitySearchModel
+    private struct PlaceChoice {
+        let place: SavedPlace
+        let row: CitySelectionProgress.Row
+    }
+
+    @State private var selection = CitySelectionProgress()
+    private var isSelecting: Bool { selection.row != nil }
     @State private var locationSelectionTask: Task<Void, Never>?
-    @State private var pendingPlaceChoice: SavedPlace?
+    @State private var pendingPlaceChoice: PlaceChoice?
 
     init(
         viewModel: WeatherViewModel,
@@ -28,6 +60,25 @@ struct CitySearchView: View {
         self.viewModel = viewModel
         self.purpose = purpose
         self.onPrimaryPlaceSelected = onPrimaryPlaceSelected
+        #if DEBUG
+        if viewModel.isIsolatedForQA {
+            if ProcessInfo.processInfo.arguments.contains("-SoradamaQASearchRetry") {
+                var attempts = 0
+                _search = State(initialValue: CitySearchModel(delay: 350_000_000, lookup: { query in
+                    guard query == "TestCity" else { return [] }
+                    attempts += 1
+                    if attempts == 1 { throw URLError(.notConnectedToInternet) }
+                    return [GeoPlace(id: 900001, name: "Test City", latitude: 0, longitude: 0, country: nil, admin1: nil)]
+                }))
+            } else {
+                _search = State(initialValue: CitySearchModel(delay: 0, lookup: { _ in [] }))
+            }
+        } else {
+            _search = State(initialValue: CitySearchModel())
+        }
+        #else
+        _search = State(initialValue: CitySearchModel())
+        #endif
     }
 
     var body: some View {
@@ -39,19 +90,31 @@ struct CitySearchView: View {
                         chooseCurrentLocation()
                     } label: {
                         HStack {
-                            Label("現在地を使う", systemImage: "location.fill")
+                            Label {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    if viewModel.primaryLocationMode == .currentLocation {
+                                        Text("現在地を確認し直す")
+                                    } else {
+                                        Text("現在地を使う")
+                                        Text("今いる場所を「自分の空」にします")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: "location.fill")
+                            }
                                 .foregroundStyle(Color.accentColor)
                                 // 大きな文字でも1行に押し込まず折り返す
                                 .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.leading)
                             Spacer()
-                            if isSelecting {
-                                ProgressView()
-                            }
+                            progressIndicator(for: .currentLocation)
                         }
                         // 行の押せる範囲を 44pt 以上にする
                         .frame(minHeight: 44)
                     }
+                    .accessibilityValue(progressValue(for: .currentLocation))
                     .disabled(isSelecting)
 
                     if let message = viewModel.locationSelectionError {
@@ -66,34 +129,30 @@ struct CitySearchView: View {
                 if !search.results.isEmpty {
                     Section("検索結果") {
                         ForEach(search.results) { result in
-                            Button {
-                                select(result.asSavedPlace)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(result.name)
-                                            .font(.body.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                        if !result.detailText.isEmpty {
-                                            Text(result.detailText)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    Button {
-                                        viewModel.save(place: result.asSavedPlace)
-                                        Haptics.success()
-                                    } label: {
-                                        Image(systemName: isSaved(result) ? "checkmark.circle.fill" : "plus.circle")
-                                            .font(.title3)
-                                            .foregroundStyle(isSaved(result) ? Color.green : Color.accentColor)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityIdentifier("citySearch.save.\(result.id)")
+                            let saved = isSaved(result)
+                            HStack {
+                                Button {
+                                    select(PlaceChoice(place: result.asSavedPlace, row: .searchResult(result.id)))
+                                } label: {
+                                    cityRow(result.asSavedPlace, row: .searchResult(result.id))
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityValue(progressValue(for: .searchResult(result.id)))
+                                .accessibilityIdentifier("citySearch.result.\(result.id)")
+
+                                Button {
+                                    if viewModel.save(place: result.asSavedPlace) { Haptics.success() }
+                                } label: {
+                                    Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle")
+                                        .font(.title3)
+                                        .foregroundStyle(saved ? Color.green : Color.accentColor)
+                                        .frame(width: 44, height: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(saved)
+                                .accessibilityLabel(saved ? Text("\(result.name)は保存済み") : Text("\(result.name)をマイシティに追加"))
+                                .accessibilityIdentifier("citySearch.save.\(result.id)")
                             }
-                            .accessibilityIdentifier("citySearch.result.\(result.id)")
                         }
                     }
                 } else if search.isSearching {
@@ -124,19 +183,11 @@ struct CitySearchView: View {
                     Section("マイシティ") {
                         ForEach(viewModel.savedPlaces) { place in
                             Button {
-                                select(place)
+                                select(PlaceChoice(place: place, row: .savedCity(place.id)))
                             } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(place.name)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    if !place.detail.isEmpty {
-                                        Text(place.detail)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
+                                cityRow(place, row: .savedCity(place.id))
                             }
+                            .accessibilityValue(progressValue(for: .savedCity(place.id)))
                         }
                         .onDelete { offsets in
                             viewModel.removePlaces(at: offsets)
@@ -176,31 +227,28 @@ struct CitySearchView: View {
                 }
             }
         }
+        .alert("地点を保存できません", isPresented: Binding(
+            get: { viewModel.savedPlacesError != nil },
+            set: { if !$0 { viewModel.clearSavedPlacesError() } }
+        )) {
+            Button("閉じる", role: .cancel) { viewModel.clearSavedPlacesError() }
+        } message: {
+            if let message = viewModel.savedPlacesError { Text(message) }
+        }
         .confirmationDialog(
             "この都市をどう使いますか？",
             isPresented: Binding(
                 get: { pendingPlaceChoice != nil },
                 set: { if !$0 { pendingPlaceChoice = nil } }
             ),
-            titleVisibility: .visible
-        ) {
-            Button("自分の空に設定") {
-                guard let place = pendingPlaceChoice else { return }
-                pendingPlaceChoice = nil
-                selectAsPrimary(place)
-            }
-            Button("この都市の天気を見る") {
-                guard let place = pendingPlaceChoice else { return }
-                pendingPlaceChoice = nil
-                selectForBrowsing(place)
-            }
-            Button("キャンセル", role: .cancel) {
-                pendingPlaceChoice = nil
-            }
-        } message: {
-            if let place = pendingPlaceChoice {
-                Text("\(place.name)を自分の空にすると、空玉・通知・ウィジェット・Apple Watchもこの都市に変わります。")
-            }
+            titleVisibility: .visible,
+            presenting: pendingPlaceChoice
+        ) { choice in
+            Button("自分の空に設定") { selectAsPrimary(choice) }
+            Button("この都市の天気を見る") { selectForBrowsing(choice) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { choice in
+            Text("\(choice.place.name)を自分の空にすると、空玉・通知・ウィジェット・Apple Watchもこの都市に変わります。")
         }
     }
 
@@ -209,53 +257,80 @@ struct CitySearchView: View {
         return viewModel.savedPlaces.contains { $0.id == id }
     }
 
-    private func select(_ place: SavedPlace) {
+    private func cityRow(_ place: SavedPlace, row: CitySelectionProgress.Row) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(place.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                if !place.detail.isEmpty {
+                    Text(place.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            progressIndicator(for: row)
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func progressIndicator(for row: CitySelectionProgress.Row) -> some View {
+        if selection.row == row {
+            ProgressView().accessibilityHidden(true)
+        }
+    }
+
+    private func progressValue(for row: CitySelectionProgress.Row) -> Text {
+        selection.row == row ? Text("取得中…") : Text(verbatim: "")
+    }
+
+    private func select(_ choice: PlaceChoice) {
         guard !isSelecting else { return }
         if purpose == .browse {
-            pendingPlaceChoice = place
-            return
-        }
-        selectAsPrimary(place)
-    }
-
-    private func selectAsPrimary(_ place: SavedPlace) {
-        guard !isSelecting else { return }
-        isSelecting = true
-        Task {
-            await viewModel.selectPrimaryCity(place)
-            onPrimaryPlaceSelected?()
-            dismiss()
+            pendingPlaceChoice = choice
+        } else {
+            selectAsPrimary(choice)
         }
     }
 
-    private func selectForBrowsing(_ place: SavedPlace) {
-        guard !isSelecting else { return }
-        isSelecting = true
-        Task {
-            await viewModel.selectSearched(place)
-            dismiss()
+    private func selectAsPrimary(_ choice: PlaceChoice) {
+        startSelection(choice.row, makesPrimary: true) {
+            await viewModel.selectPrimaryCity(choice.place)
+        }
+    }
+
+    private func selectForBrowsing(_ choice: PlaceChoice) {
+        startSelection(choice.row, makesPrimary: false) {
+            await viewModel.selectSearched(choice.place)
         }
     }
 
     private func chooseCurrentLocation() {
-        guard !isSelecting else { return }
-        isSelecting = true
-        locationSelectionTask = Task {
-            let succeeded = await viewModel.useCurrentLocation()
-            // 取消済みの古い処理が、再表示後の状態や完了通知を変更しない。
-            guard !Task.isCancelled else { return }
-            locationSelectionTask = nil
-            isSelecting = false
-            guard succeeded else { return }
-            onPrimaryPlaceSelected?()
-            dismiss()
+        startSelection(.currentLocation, makesPrimary: true) {
+            await viewModel.useCurrentLocation()
         }
     }
 
+    private func startSelection(_ row: CitySelectionProgress.Row, makesPrimary: Bool,
+                                operation: @escaping @MainActor () async -> Bool) {
+        guard let id = selection.begin(row) else { return }
+        let task = Task {
+            guard !Task.isCancelled else { return }
+            let succeeded = await operation()
+            guard selection.finish(id) else { return }
+            locationSelectionTask = nil
+            guard succeeded else { return }
+            if makesPrimary { onPrimaryPlaceSelected?() }
+            dismiss()
+        }
+        // 測位は閉じたら取り消す。確定した都市の予報はホーム用に取得を続ける。
+        if row == .currentLocation { locationSelectionTask = task }
+    }
+
     private func cancelLocationSelection() {
-        guard let locationSelectionTask else { return }
-        locationSelectionTask.cancel()
-        self.locationSelectionTask = nil
-        isSelecting = false
+        locationSelectionTask?.cancel()
+        locationSelectionTask = nil
+        selection = CitySelectionProgress()
     }
 }

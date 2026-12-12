@@ -3,26 +3,40 @@ import Observation
 import CoreLocation
 import WidgetKit
 
+@MainActor private final class WeakPlacesModel {
+    weak var value: WeatherViewModel?
+    init(_ value: WeatherViewModel) { self.value = value }
+}
+
 @Observable
 @MainActor
 final class WeatherViewModel {
+    private static var instances: [WeakPlacesModel] = []
     /// 表示するページ(先頭: 現在地または前回の地点、以降: マイシティ)
     private(set) var pages: [SavedPlace] = []
     /// 現在表示中のページ(SavedPlace.id)
     var selectionID: String = SavedPlace.fallback.id
 
     private(set) var bundles: [String: WeatherBundle] = [:]
+    /// 起動時にディスクから表示した天気。通信成功後は通常表示に戻す。
+    private(set) var cachedBundleIDs: Set<String> = []
+    private(set) var cachedWeatherDeadlines: [String: Date] = [:]
+    private(set) var cachedWeatherSavedAt: [String: Date] = [:]
+    private var cachedDisplayRevision = 0
     private(set) var loadingIDs: Set<String> = []
     /// 直近の取得に失敗した地点 → エラーメッセージ(キャッシュがあれば表示は継続する)
     private(set) var errors: [String: String] = [:]
 
+    private(set) var needsPrimaryLocation = false
     private(set) var savedPlaces: [SavedPlace] = []
+    private(set) var savedPlacesError: String?
     private(set) var units: UnitSystem
     private(set) var rainAlertsEnabled: Bool
     private(set) var morningAlertsEnabled: Bool
     private(set) var streakRemindersEnabled: Bool
     /// 今日の空玉がはじめて記録された瞬間のイベント(お祝いトースト用)
     private(set) var lastOrbEvent: OrbRecordResult?
+    private(set) var orbWaiting: OrbWaitingSnapshot?
     /// ホーム地点が現在地か、利用者が明示的に選んだ都市か。
     /// `nil` はこの設定がまだ無かった旧バージョンからの移行状態。
     private(set) var primaryLocationMode: PrimaryLocationMode?
@@ -30,10 +44,23 @@ final class WeatherViewModel {
     private(set) var locationSelectionError: String?
 
     private var primaryPlace: SavedPlace
-    private let weatherService = WeatherService()
+    private(set) var showsLastKnownLocation = false
+    private var lastLocationAttempt: ContinuousClock.Instant?
+    private var primaryPlaceRevision = UUID()
+    private var requestTokens: [String: UUID] = [:]
+    private var cacheSaveTask: Task<Void, Never>?
+    private var cacheLoadTask: Task<[String: WeatherBundle], Never>?
+    private let weatherService: WeatherService
     private let locationService = LocationService()
-    private let cache = WeatherCache()
+    private let cache: WeatherCache
     private let notifications = NotificationService()
+    private let updateHomeAlerts: (WeatherBundle?, String) -> Void
+    #if DEBUG
+    private var isolatedWeatherQA = false
+    private var isolatedSnapshotLoader: ((SavedPlace) -> WeatherSnapshotCache.Snapshot?)?
+    var qaResolveLocation: (() async throws -> SavedPlace)?
+    private(set) var qaEnsureLoadedCalls = 0
+    #endif
 
     private static let placesKey = "aurora.savedPlaces"
     private static let rainAlertsKey = "aurora.rainAlerts"
@@ -41,8 +68,28 @@ final class WeatherViewModel {
     private static let streakRemindersKey = "aurora.streakReminders"
 
     init() {
+        weatherService = WeatherService()
+        cache = WeatherCache()
+        updateHomeAlerts = { [notifications] weather, name in
+            let defaults = UserDefaults.standard
+            if defaults.bool(forKey: WeatherViewModel.rainAlertsKey) {
+                if let weather { notifications.scheduleRainAlert(for: weather, placeName: name) }
+                else { notifications.cancel() }
+            }
+            if defaults.bool(forKey: WeatherViewModel.morningAlertsKey) {
+                if let weather { notifications.scheduleMorningUmbrella(for: weather, placeName: name) }
+                else { notifications.cancelMorningUmbrella() }
+            }
+        }
         let locationPreference = SharedStore.primaryLocationPreference()
-        primaryPlace = locationPreference?.place ?? SharedStore.lastPlace()
+        let availablePlace = locationPreference?.place ?? SharedStore.lastPlaceIfAvailable()
+        needsPrimaryLocation = availablePlace == nil
+        primaryPlace = availablePlace ?? SavedPlace(
+            name: String(localized: "地点を設定"), detail: "",
+            latitude: SavedPlace.fallback.latitude, longitude: SavedPlace.fallback.longitude,
+            isCurrentLocation: true
+        )
+        showsLastKnownLocation = availablePlace?.isCurrentLocation == true
         primaryLocationMode = locationPreference?.mode
         rainAlertsEnabled = UserDefaults.standard.bool(forKey: Self.rainAlertsKey)
         morningAlertsEnabled = UserDefaults.standard.bool(forKey: Self.morningAlertsKey)
@@ -53,19 +100,94 @@ final class WeatherViewModel {
             savedPlaces = stored
         }
         selectionID = primaryPlace.id
+        if needsPrimaryLocation {
+            errors[primaryPlace.id] = String(localized: "都市を選ぶか、現在地を設定してください。")
+        }
         rebuildPages()
+        Self.instances.removeAll { $0.value == nil }
+        Self.instances.append(WeakPlacesModel(self))
         // キャッシュ読み込みはディスクI/Oなので起動をブロックしないよう非同期に
+        let weatherCache = cache
+        let loadTask = Task { await weatherCache.load() }
+        cacheLoadTask = loadTask
         Task { @MainActor in
-            let cached = await cache.load()
+            let cached = await loadTask.value
             for (key, value) in cached where bundles[key] == nil {
                 bundles[key] = value
+                cachedBundleIDs.insert(key)
             }
         }
     }
 
+    #if DEBUG
+    var isIsolatedForQA: Bool { isolatedWeatherQA }
+
+    /// Only for model tests. It does not read or write user preferences, App Group,
+    /// notifications, widget state, watch synchronization or orb storage.
+    init(qaPlace: SavedPlace, service: WeatherService, cache: WeatherCache,
+         cached: WeatherBundle? = nil, snapshot: WeatherBundle? = nil,
+         snapshotLoader: ((SavedPlace) -> WeatherSnapshotCache.Snapshot?)? = nil,
+         initialFresh: WeatherBundle? = nil, additionalPlaces: [SavedPlace] = [],
+         initialWaiting: OrbWaitingPresentation? = nil,
+         updateHomeAlerts: @escaping (WeatherBundle?, String) -> Void = { _, _ in }) {
+        self.weatherService = service
+        self.updateHomeAlerts = updateHomeAlerts
+        self.cache = cache
+        self.primaryPlace = qaPlace
+        self.primaryLocationMode = qaPlace.isCurrentLocation ? .currentLocation : .selectedCity
+        self.savedPlaces = additionalPlaces
+        self.units = .celsius
+        self.rainAlertsEnabled = false
+        self.morningAlertsEnabled = false
+        self.streakRemindersEnabled = false
+        self.selectionID = qaPlace.id
+        self.pages = [qaPlace] + additionalPlaces
+        self.isolatedWeatherQA = true
+        if let initialWaiting {
+            self.orbWaiting = OrbWaitingSnapshot(presentation: initialWaiting, primaryPlaceID: qaPlace.id, now: .now)
+        }
+        self.isolatedSnapshotLoader = snapshotLoader ?? { selected in
+            snapshot.map { WeatherSnapshotCache.Snapshot(place: selected, weather: $0, savedAt: .now) }
+        }
+        if let cached {
+            bundles[qaPlace.id] = cached
+            cachedBundleIDs.insert(qaPlace.id)
+        } else if let initialFresh {
+            bundles[qaPlace.id] = initialFresh
+        }
+        self.cacheLoadTask = Task { await cache.load() }
+    }
+
+    func qaWaitForWeatherCacheSave() async { await cacheSaveTask?.value }
+    var qaCachedDisplayRevision: Int { cachedDisplayRevision }
+    func qaReplaceFreshWeather(_ weather: WeatherBundle) {
+        precondition(isolatedWeatherQA && !cachedBundleIDs.contains(selectionID))
+        bundles[selectionID] = weather
+    }
+    func qaSetPrimaryPlace(_ place: SavedPlace) {
+        precondition(isolatedWeatherQA)
+        setPrimaryPlace(place, mode: place.isCurrentLocation ? .currentLocation : .selectedCity)
+    }
+    #endif
+
     // MARK: - 現在ページの便宜プロパティ
 
-    var currentBundle: WeatherBundle? { bundles[selectionID] }
+    /// 背景や壁紙など、現在の天気として使えるデータだけを返す。
+    var currentBundle: WeatherBundle? { backgroundBundle }
+    /// 期限切れの保存データから現在の空模様を推測しない。
+    var backgroundBundle: WeatherBundle? {
+        let _ = cachedDisplayRevision
+        return backgroundBundle(at: Date())
+    }
+
+    func backgroundBundle(at now: Date) -> WeatherBundle? {
+        guard let weather = bundles[selectionID],
+              weather.canDisplay(at: now, deadline: cachedWeatherDeadlines[selectionID],
+                                 savedAt: cachedWeatherSavedAt[selectionID]) else { return nil }
+        return weather
+    }
+
+    func refreshCachedDisplay() { cachedDisplayRevision += 1 }
     var currentKind: WeatherKind { currentBundle?.kind ?? .partlyCloudy }
     var currentIsDay: Bool { currentBundle?.isDay ?? true }
 
@@ -77,9 +199,13 @@ final class WeatherViewModel {
         }
         // 明示的に都市をホームへ選んだ場合は、以後の起動で測位結果に上書きしない。
         // 設定が無い旧版利用者だけは互換性のため従来どおり現在地を一度試す。
+        // 測位中に選ばれたホームや閲覧先を、後着した現在地で戻さない。
+        let revision = primaryPlaceRevision
+        let selectionAtStart = selectionID
         if SharedStore.shouldResolveCurrentLocation(for: preference),
-           let located = try? await resolveCurrentLocation() {
-            setPrimaryPlace(located, mode: .currentLocation)
+           let located = try? await resolveCurrentLocation(),
+           primaryPlaceRevision == revision {
+            setPrimaryPlace(located, mode: .currentLocation, select: selectionID == selectionAtStart, automatic: true)
         }
         await ensureLoaded(selectionID, force: true)
 
@@ -90,120 +216,227 @@ final class WeatherViewModel {
         }
     }
 
+    /// 起動直後のactiveや許可ダイアログからの復帰とは区別して呼ぶ。
+    func refreshAfterBackground(now: ContinuousClock.Instant = .now) async {
+        let due = lastLocationAttempt.map { $0.duration(to: now) >= .seconds(1800) } ?? true
+        guard !Task.isCancelled else { return }
+        if due, primaryLocationMode == .currentLocation, selectionID == primaryPlace.id {
+            lastLocationAttempt = now
+            let revision = primaryPlaceRevision
+            showsLastKnownLocation = true
+            if let located = try? await resolveCurrentLocation(allowPermissionRequest: false),
+               !Task.isCancelled, primaryPlaceRevision == revision, selectionID == primaryPlace.id {
+                setPrimaryPlace(located, mode: .currentLocation, select: false, automatic: true)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        await ensureLoaded(selectionID)
+    }
+
+    private func recentWeather(for id: String, now: Date = .now) -> WeatherBundle? {
+        guard let weather = bundles[id], errors[id] == nil,
+              now.timeIntervalSince(weather.fetchedAt) < 1800,
+              WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: now) else { return nil }
+        return weather
+    }
+
     /// 指定ページのデータを(未取得または30分以上古い場合に)取得する
     func ensureLoaded(_ id: String, force: Bool = false) async {
+        #if DEBUG
+        if isolatedWeatherQA { qaEnsureLoadedCalls += 1 }
+        #endif
+        guard !(needsPrimaryLocation && id == primaryPlace.id) else { return }
         guard let place = pages.first(where: { $0.id == id }) else { return }
-        if !force,
-           let bundle = bundles[id],
-           Date().timeIntervalSince(bundle.fetchedAt) < 1800,
-           errors[id] == nil {
-            return
-        }
+        if !force, recentWeather(for: id) != nil { return }
         guard !loadingIDs.contains(id) else { return }
+        let token = UUID()
+        requestTokens[id] = token
         loadingIDs.insert(id)
-        defer { loadingIDs.remove(id) }
+        defer {
+            if requestTokens[id] == token {
+                requestTokens[id] = nil
+                loadingIDs.remove(id)
+            }
+        }
 
         do {
             let bundle = try await weatherService.fetch(latitude: place.latitude, longitude: place.longitude)
+            guard isCurrentRequest(token, for: place) else { return }
             bundles[id] = bundle
+            cachedBundleIDs.remove(id)
+            cachedWeatherDeadlines[id] = nil
+            cachedWeatherSavedAt[id] = nil
             errors[id] = nil
             // 表示中の地点ぶんだけ残す(削除した地点のデータが残り続けないように)
             let keep = Set(pages.map(\.id))
             let snapshot = bundles
-            Task.detached { await self.cache.save(snapshot, keeping: keep) }
-            if id == primaryPlace.id {
+            let previousSave = cacheSaveTask
+            let weatherCache = cache
+            let loadTask = cacheLoadTask
+            // 古いスナップショットが新しい取得結果を上書きしないよう、確定順に保存する。
+            cacheSaveTask = Task {
+                await previousSave?.value
+                // 起動時の読み込みが反映される前でも、未取得地点の保存済みデータを保つ。
+                let cached = await loadTask?.value ?? [:]
+                var merged = cached.filter { keep.contains($0.key) }
+                merged.merge(snapshot) { _, new in new }
+                await weatherCache.save(merged, keeping: keep)
+            }
+            if id == primaryPlace.id && sharedHomeMatches {
+                let currentPrimary = primaryPlace
+                updateHomeAlerts(bundle, currentPrimary.name)
+                #if DEBUG
+                if isolatedWeatherQA { return }
+                #endif
                 // Widget/Watch が次の通信失敗時にも同じホーム地点を表示できるよう、
                 // 本体で取得できた時点で共有スナップショットも更新する。
-                WeatherSnapshotCache.save(bundle, for: place)
+                WeatherSnapshotCache.save(bundle, for: currentPrimary)
                 if let primaryLocationMode {
-                    SharedStore.savePrimaryLocation(place, mode: primaryLocationMode)
+                    SharedStore.refreshPrimaryLocation(currentPrimary, mode: primaryLocationMode)
                 } else {
                     // 設定キーを持たない旧版利用者の互換経路。
-                    SharedStore.saveLastPlace(place)
+                    SharedStore.refreshLastPlace(currentPrimary)
                 }
-                PhoneWatchSyncService.shared.sync(place: place, units: units)
-                WidgetCenter.shared.reloadAllTimelines()
-                if rainAlertsEnabled {
-                    notifications.scheduleRainAlert(for: bundle, placeName: place.name)
-                }
-                if morningAlertsEnabled {
-                    notifications.scheduleMorningUmbrella(for: bundle, placeName: place.name)
-                }
+                PhoneWatchSyncService.shared.sync(place: currentPrimary, units: units)
                 // 今日の空玉を記録(利用者が選んだホーム地点だけがコレクションになる)。
                 // 今日はじめての記録ならお祝いトーストを出し、ウィジェットにも反映する
-                let result = OrbStore.shared.recordToday(
+                let recordingDate = Date()
+                let outcome = OrbStore.shared.recordToday(
                     from: bundle,
-                    placeName: place.name,
-                    latitude: place.latitude
+                    placeName: currentPrimary.name,
+                    latitude: currentPrimary.latitude,
+                    now: recordingDate
                 )
-                if result.isFirstToday {
-                    lastOrbEvent = result
+                // Refresh only after the shared orb JSON has been saved, including when waiting.
+                WidgetCenter.shared.reloadAllTimelines()
+                let feedback = OrbRecordingFeedback(outcome: outcome, streakRemindersEnabled: streakRemindersEnabled)
+                lastOrbEvent = feedback.event
+                orbWaiting = feedback.waiting.map {
+                    OrbWaitingSnapshot(presentation: $0, primaryPlaceID: currentPrimary.id, now: recordingDate)
                 }
-                if streakRemindersEnabled {
-                    notifications.scheduleStreakReminder(streak: result.streak)
+                if let streak = feedback.reminderStreak {
+                    notifications.scheduleStreakReminder(streak: streak)
                 }
             }
         } catch {
+            guard isCurrentRequest(token, for: place) else { return }
             // 現在条件として古すぎる値は残さない。ホーム地点なら座標照合済みの
             // 共有キャッシュを使い、旅行後に以前の街の天気を出さない。
             if let existing = bundles[id],
-               Date().timeIntervalSince(existing.fetchedAt) > WeatherSnapshotCache.maximumAge {
-                bundles[id] = nil
+               Date().timeIntervalSince(existing.fetchedAt) > WeatherSnapshotCache.maximumAge
+                || !WeatherService.hasAcceptableCurrentTime(existing.fetchedAt, relativeTo: Date())
+                || (cachedWeatherDeadlines[id].map { Date() >= $0 } ?? false)
+                || (cachedWeatherSavedAt[id].map { Date() < $0 } ?? false) {
+                clearDisplayedWeather(for: id)
             }
             if bundles[id] == nil,
                id == primaryPlace.id,
-               let cached = WeatherSnapshotCache.loadSnapshot(for: place) {
+               let cached = cachedSnapshot(for: place) {
                 bundles[id] = cached.weather
+                cachedWeatherDeadlines[id] = cached.displayDeadline
+                cachedWeatherSavedAt[id] = cached.savedAt
+                cachedBundleIDs.insert(id)
             }
+            if bundles[id] != nil { cachedBundleIDs.insert(id) }
             errors[id] = error.soradamaMessage
+        }
+    }
+
+    /// 別の画面がホームを変更済みなら、旧地点の取得結果で通知や共有先を戻さない。
+    private var sharedHomeMatches: Bool {
+        #if DEBUG
+        if isolatedWeatherQA { return true }
+        #endif
+        guard let stored = SharedStore.primaryLocationPreference() else { return true }
+        return stored.mode == primaryLocationMode && stored.place.id == primaryPlace.id
+            && stored.place.latitude == primaryPlace.latitude && stored.place.longitude == primaryPlace.longitude
+    }
+
+    private func cachedSnapshot(for place: SavedPlace) -> WeatherSnapshotCache.Snapshot? {
+        #if DEBUG
+        if isolatedWeatherQA { return isolatedSnapshotLoader?(place) }
+        #endif
+        return WeatherSnapshotCache.loadSnapshot(for: place)
+    }
+
+    private func clearDisplayedWeather(for id: String) {
+        bundles[id] = nil
+        cachedBundleIDs.remove(id)
+        cachedWeatherDeadlines[id] = nil
+        cachedWeatherSavedAt[id] = nil
+        errors[id] = nil
+    }
+
+    private func isCurrentRequest(_ token: UUID, for place: SavedPlace) -> Bool {
+        requestTokens[place.id] == token && pages.contains {
+            $0.id == place.id && $0.latitude == place.latitude && $0.longitude == place.longitude
         }
     }
 
     /// 検索結果から地点を選択(未保存ならマイシティへ追加してからページ移動)。
     /// 通常の都市閲覧ではホーム地点を変えず、通知・Widget・空玉への意図しない影響を防ぐ。
-    func selectSearched(_ place: SavedPlace) async {
-        if place.id != primaryPlace.id, !savedPlaces.contains(where: { $0.id == place.id }) {
-            savedPlaces.append(place)
-            persistPlaces()
-            rebuildPages()
-        }
+    @discardableResult
+    func selectSearched(_ place: SavedPlace) async -> Bool {
+        #if DEBUG
+        if isolatedWeatherQA { return false }
+        #endif
+        if place.id != primaryPlace.id, !save(place: place) { return false }
         selectionID = place.id
         Haptics.selection()
         await ensureLoaded(place.id)
+        return true
     }
 
     /// オンボーディングで選んだ都市をホーム地点として保存する。
     /// 空玉・通知・Widget はすべてこの地点を使う。
-    func selectPrimaryCity(_ place: SavedPlace) async {
-        if !savedPlaces.contains(where: { $0.id == place.id }) {
-            savedPlaces.append(place)
-            persistPlaces()
-        }
+    @discardableResult
+    func selectPrimaryCity(_ place: SavedPlace) async -> Bool {
+        #if DEBUG
+        if isolatedWeatherQA { return false }
+        #endif
+        guard save(place: place) else { return false }
         setPrimaryPlace(place, mode: .selectedCity)
         locationSelectionError = nil
         Haptics.selection()
         // 地点の確定と永続化は通信を待たずに完了させる。
         // 圏外でもオンボーディングを抜けられ、天気はメイン画面で再試行できる。
         Task { await self.ensureLoaded(place.id) }
+        return true
     }
 
     /// 現在地をホームへ戻す。成功したときだけ選択モードも更新する。
     @discardableResult
     func useCurrentLocation() async -> Bool {
-        await LocationSelectionOperation.perform(
+        #if DEBUG
+        if isolatedWeatherQA { return false }
+        #endif
+        let revision = primaryPlaceRevision
+        return await LocationSelectionOperation.perform(
             resolve: { try await self.resolveCurrentLocation() },
+            shouldCommit: { self.primaryPlaceRevision == revision },
             commit: { located in
                 self.setPrimaryPlace(located, mode: .currentLocation)
                 self.locationSelectionError = nil
                 Task { await self.ensureLoaded(located.id, force: true) }
             },
-            reportError: { self.locationSelectionError = $0.soradamaMessage }
+            reportError: { error in
+                guard self.primaryPlaceRevision == revision else { return }
+                if self.primaryPlace.isCurrentLocation { self.showsLastKnownLocation = true }
+                self.locationSelectionError = error.soradamaMessage
+            }
         )
     }
 
-    private func resolveCurrentLocation() async throws -> SavedPlace {
+    private func resolveCurrentLocation(allowPermissionRequest: Bool = true) async throws -> SavedPlace {
         try Task.checkCancellation()
-        let location = try await locationService.currentLocation()
+        if allowPermissionRequest { lastLocationAttempt = .now }
+        #if DEBUG
+        if isolatedWeatherQA {
+            guard let qaResolveLocation else { throw LocationError.unavailable }
+            return try await qaResolveLocation()
+        }
+        #endif
+        let location = try await locationService.currentLocation(allowPermissionRequest: allowPermissionRequest)
         // 測位待ちで画面を閉じた場合、地点名を得るための追加取得も開始しない。
         try Task.checkCancellation()
         var name = String(localized: "現在地")
@@ -226,42 +459,98 @@ final class WeatherViewModel {
 
     /// ホーム地点・選択モード・Widget互換用地点を、読み込みより先に確定する。
     /// 通信に失敗しても次回起動で利用者の選択が失われない。
-    private func setPrimaryPlace(_ place: SavedPlace, mode: PrimaryLocationMode) {
-        if primaryPlace.isCurrentLocation,
-           place.isCurrentLocation,
-           !WeatherSnapshotCache.locationsAreNearby(primaryPlace, place) {
-            // 現在地の ID は固定なので、遠くへ移動したときは同じ辞書キーに残る
-            // 以前の街の天気を先に破棄する。
-            bundles[place.id] = nil
-            errors[place.id] = nil
+    private func setPrimaryPlace(_ place: SavedPlace, mode: PrimaryLocationMode, select: Bool = true, automatic: Bool = false) {
+        primaryPlaceRevision = UUID()
+        let moved = primaryPlace.latitude != place.latitude || primaryPlace.longitude != place.longitude
+        let changedTown = moved && (primaryPlace.name != place.name || primaryPlace.detail != place.detail)
+        let homeChanged = primaryPlace.id != place.id || (primaryPlace.isCurrentLocation &&
+            ((automatic && changedTown) || !WeatherSnapshotCache.locationsAreNearby(primaryPlace, place)))
+        if primaryPlace.isCurrentLocation && (primaryPlace.id != place.id || moved) {
+            requestTokens[primaryPlace.id] = nil
+            loadingIDs.remove(primaryPlace.id)
         }
+        if needsPrimaryLocation || (primaryPlace.isCurrentLocation && homeChanged) {
+            // 現在地はどの街でも同じID。固定都市に切り替える時点で旧地点分を手放し、
+            // 戻った先が圏外なら座標照合を通った共有キャッシュだけを使う。
+            clearDisplayedWeather(for: primaryPlace.id)
+            needsPrimaryLocation = false
+        }
+        if primaryPlace.id != place.id || moved {
+            orbWaiting = nil
+            lastOrbEvent = nil
+        }
+        showsLastKnownLocation = false
         primaryPlace = place
         primaryLocationMode = mode
-        SharedStore.savePrimaryLocation(place, mode: mode)
+        if homeChanged {
+            // 閲覧したばかりの都市は再取得が省略される。新しい予報がなければ
+            // 旧ホームの予約だけを取り消し、次の取得成功時に予約し直す。
+            let recent = cachedBundleIDs.contains(place.id) ? nil : recentWeather(for: place.id)
+            updateHomeAlerts(recent, place.name)
+        }
+        #if DEBUG
+        if isolatedWeatherQA {
+            rebuildPages()
+            if select || !pages.contains(where: { $0.id == selectionID }) { selectionID = place.id }
+            return
+        }
+        #endif
+        if automatic {
+            SharedStore.refreshPrimaryLocation(place, mode: mode)
+        } else {
+            SharedStore.savePrimaryLocation(place, mode: mode)
+        }
         PhoneWatchSyncService.shared.sync(place: place, units: units)
         rebuildPages()
-        selectionID = place.id
+        if select || !pages.contains(where: { $0.id == selectionID }) {
+            selectionID = place.id
+        }
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: - 保存地点
 
-    func save(place newPlace: SavedPlace) {
-        guard !savedPlaces.contains(where: { $0.id == newPlace.id }) else { return }
-        savedPlaces.append(newPlace)
-        persistPlaces()
-        rebuildPages()
+    func clearSavedPlacesError() { savedPlacesError = nil }
+
+    private func latestSavedPlaces() -> [SavedPlace]? {
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: Self.placesKey) else { return [] }
+        guard let data = value as? Data,
+              let places = try? JSONDecoder().decode([SavedPlace].self, from: data) else {
+            savedPlacesError = String(localized: "保存済みの地点を読み込めません。データを守るため、変更しませんでした。")
+            return nil
+        }
+        return places
     }
 
-    func removePlaces(at offsets: IndexSet) {
-        let removedIDs = offsets.map { savedPlaces[$0].id }
-        savedPlaces.remove(atOffsets: offsets)
-        persistPlaces()
-        rebuildPages()
-        // 表示中のページが消えた場合は先頭へ戻す
-        if removedIDs.contains(selectionID) {
-            selectionID = primaryPlace.id
+    @discardableResult
+    func save(place newPlace: SavedPlace) -> Bool {
+        #if DEBUG
+        if isolatedWeatherQA { return false }
+        #endif
+        guard var latest = latestSavedPlaces() else { return false }
+        if !latest.contains(where: { $0.id == newPlace.id }) { latest.append(newPlace) }
+        return commitSavedPlaces(latest)
+    }
+
+    @discardableResult
+    func removePlaces(at offsets: IndexSet) -> Bool {
+        #if DEBUG
+        if isolatedWeatherQA { return false }
+        #endif
+        guard offsets.allSatisfy({ savedPlaces.indices.contains($0) }) else {
+            savedPlacesError = String(localized: "地点一覧が更新されました。内容を確認して、もう一度お試しください。")
+            return false
         }
+        guard let latest = latestSavedPlaces() else { return false }
+        guard latest == savedPlaces else {
+            receiveSavedPlaces(latest)
+            savedPlacesError = String(localized: "地点一覧が更新されました。内容を確認して、もう一度お試しください。")
+            return false
+        }
+        var next = latest
+        next.remove(atOffsets: offsets)
+        return commitSavedPlaces(next)
     }
 
     private func rebuildPages() {
@@ -272,15 +561,36 @@ final class WeatherViewModel {
         pages = result
     }
 
-    private func persistPlaces() {
-        if let data = try? JSONEncoder().encode(savedPlaces) {
-            UserDefaults.standard.set(data, forKey: Self.placesKey)
+    private func commitSavedPlaces(_ places: [SavedPlace]) -> Bool {
+        guard let data = try? JSONEncoder().encode(places) else {
+            savedPlacesError = String(localized: "地点を保存できませんでした。もう一度お試しください。")
+            return false
         }
+        UserDefaults.standard.set(data, forKey: Self.placesKey)
+        savedPlacesError = nil
+        Self.instances.removeAll { $0.value == nil }
+        for entry in Self.instances { entry.value?.receiveSavedPlaces(places) }
+        return true
+    }
+
+    private func receiveSavedPlaces(_ places: [SavedPlace]) {
+        let before = Set(pages.map(\.id))
+        savedPlaces = places
+        rebuildPages()
+        let after = Set(pages.map(\.id))
+        for id in before.subtracting(after) {
+            requestTokens[id] = nil
+            loadingIDs.remove(id)
+        }
+        if !after.contains(selectionID) { selectionID = primaryPlace.id }
     }
 
     // MARK: - 雨の通知
 
     func setRainAlerts(_ enabled: Bool) async {
+        #if DEBUG
+        if isolatedWeatherQA { return }
+        #endif
         if enabled {
             let granted = await notifications.requestAuthorization()
             rainAlertsEnabled = granted
@@ -295,6 +605,9 @@ final class WeatherViewModel {
     }
 
     func setMorningAlerts(_ enabled: Bool) async {
+        #if DEBUG
+        if isolatedWeatherQA { return }
+        #endif
         if enabled {
             let granted = await notifications.requestAuthorization()
             morningAlertsEnabled = granted
@@ -309,6 +622,9 @@ final class WeatherViewModel {
     }
 
     func setStreakReminders(_ enabled: Bool) async {
+        #if DEBUG
+        if isolatedWeatherQA { return }
+        #endif
         if enabled {
             let granted = await notifications.requestAuthorization()
             streakRemindersEnabled = granted
@@ -330,6 +646,9 @@ final class WeatherViewModel {
     func setUnits(_ newUnits: UnitSystem) {
         guard newUnits != units else { return }
         units = newUnits
+        #if DEBUG
+        if isolatedWeatherQA { return }
+        #endif
         SharedStore.saveUnits(newUnits)
         PhoneWatchSyncService.shared.sync(place: primaryPlace, units: newUnits)
         WidgetCenter.shared.reloadAllTimelines()
@@ -339,7 +658,7 @@ final class WeatherViewModel {
     // MARK: - 表示用フォーマット
 
     func degrees(_ celsius: Double) -> String {
-        "\(Int(units.convert(celsius).rounded()))°"
+        units.degrees(celsius)
     }
 }
 

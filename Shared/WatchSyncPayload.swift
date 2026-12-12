@@ -28,8 +28,16 @@ struct WatchSyncPayload: Codable, Equatable {
 
     /// activation時のcontextとリアルタイム通知が前後しても、新しい設定を
     /// 古いpayloadで上書きしないための共通判定。
-    func isNewer(than lastAppliedAt: Date?) -> Bool {
+    func isNewer(than lastAppliedAt: Date?, now: Date = .now) -> Bool {
+        let tolerance: TimeInterval = 30 * 60
+        let offset = sentAt.timeIntervalSince(now)
+        guard offset.isFinite, offset <= tolerance else { return false }
         guard let lastAppliedAt else { return true }
+        // 旧版で大幅に未来の時刻を保存済みなら、直近の再送でだけ復帰する。
+        // 通常時は遅れて届いた同期でも順序を守って反映する。
+        if lastAppliedAt.timeIntervalSince(now) > tolerance {
+            return offset >= -tolerance
+        }
         return sentAt > lastAppliedAt
     }
 }

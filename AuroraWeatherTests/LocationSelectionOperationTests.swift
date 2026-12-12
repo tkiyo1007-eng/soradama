@@ -20,6 +20,30 @@ struct LocationSelectionOperationTests {
         #expect(state.errorCount == 0)
     }
 
+    @Test("測位中に別の地点が確定した場合は遅い測位を破棄する")
+    func supersededLocationDoesNotCommit() async {
+        let state = SelectionState()
+        let request = PendingLocation()
+        var current = true
+        let task = Task { @MainActor in
+            await LocationSelectionOperation.perform(
+                resolve: request.resolve,
+                shouldCommit: { current },
+                commit: state.commit,
+                reportError: state.reportError
+            )
+        }
+        await request.waitUntilStarted()
+        state.commit(Self.selected)
+        current = false
+        request.finish(.success(Self.original))
+        let result = await task.value
+        #expect(!result)
+        #expect(state.place == Self.selected)
+        #expect(state.commitCount == 1)
+        #expect(state.errorCount == 0)
+    }
+
     @Test("取得失敗は元のホームを保持してエラーを通知する")
     func failurePreservesSelection() async {
         let state = SelectionState()

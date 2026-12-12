@@ -16,6 +16,8 @@ struct PrimaryLocationPreferenceTests {
         let preference = PrimaryLocationPreference(mode: .selectedCity, place: paris)
 
         #expect(!SharedStore.shouldResolveCurrentLocation(for: preference))
+        #expect(!SharedStore.shouldResolveWatchLocation(hasReceivedSettings: true, place: paris))
+        #expect(SharedStore.shouldResolveWatchLocation(hasReceivedSettings: false, place: paris))
     }
 
     @Test("現在地モードと旧版利用者は起動時に測位を試す")
@@ -33,6 +35,7 @@ struct PrimaryLocationPreferenceTests {
         )
 
         #expect(SharedStore.shouldResolveCurrentLocation(for: current))
+        #expect(SharedStore.shouldResolveWatchLocation(hasReceivedSettings: true, place: previousLocation))
         #expect(SharedStore.shouldResolveCurrentLocation(for: nil))
     }
 
@@ -108,6 +111,77 @@ struct PrimaryLocationPreferenceTests {
             from: [standard.defaults, shared.defaults]
         )
         #expect(restored?.place == berlin)
+    }
+
+    @Test("自動更新は破損値を残し正常な互換地点を更新する")
+    func automaticRefreshPreservesInvalidValues() throws {
+        let standard = Self.makeDefaults()
+        let shared = Self.makeDefaults()
+        defer { Self.clear(standard); Self.clear(shared) }
+        let old = SavedPlace(name: "Old", detail: "Synthetic", latitude: 10, longitude: 10)
+        let new = SavedPlace(name: "New", detail: "Synthetic", latitude: 20, longitude: 20)
+        SharedStore.savePrimaryLocation(PrimaryLocationPreference(mode: .selectedCity, place: old), to: [standard.defaults, shared.defaults])
+        let invalid = Data("broken".utf8)
+        shared.defaults.set(invalid, forKey: SharedStore.primaryLocationPreferenceKey)
+        standard.defaults.set("wrong type", forKey: SharedStore.lastPlaceKey)
+        SharedStore.refreshPrimaryLocation(PrimaryLocationPreference(mode: .currentLocation, place: new), to: [standard.defaults, shared.defaults])
+        #expect(shared.defaults.data(forKey: SharedStore.primaryLocationPreferenceKey) == invalid)
+        #expect(standard.defaults.string(forKey: SharedStore.lastPlaceKey) == "wrong type")
+        #expect(SharedStore.lastPlace(from: [shared.defaults]) == new)
+        #expect(SharedStore.primaryLocationPreference(from: [standard.defaults])?.place == new)
+    }
+
+    @Test("不正座標は自動更新で残し明示選択では新しい地点を保存する")
+    func invalidCoordinatesArePreservedUntilExplicitChoice() throws {
+        let store = Self.makeDefaults()
+        defer { Self.clear(store) }
+        let invalid = SavedPlace(name: "Invalid", detail: "Synthetic", latitude: 200, longitude: 10)
+        let selected = SavedPlace(name: "Selected", detail: "Synthetic", latitude: 20, longitude: 20)
+        let bytes = try JSONEncoder().encode(PrimaryLocationPreference(mode: .selectedCity, place: invalid))
+        store.defaults.set(bytes, forKey: SharedStore.primaryLocationPreferenceKey)
+        SharedStore.refreshPrimaryLocation(PrimaryLocationPreference(mode: .selectedCity, place: selected), to: [store.defaults])
+        #expect(store.defaults.data(forKey: SharedStore.primaryLocationPreferenceKey) == bytes)
+        SharedStore.savePrimaryLocation(PrimaryLocationPreference(mode: .selectedCity, place: selected), to: [store.defaults])
+        #expect(SharedStore.primaryLocationPreference(from: [store.defaults])?.place == selected)
+    }
+
+    @Test("地点が未設定・破損ならWidget用の地点を推測しない")
+    func missingWidgetPlaceIsNotGuessed() {
+        let store = Self.makeDefaults()
+        defer { Self.clear(store) }
+        #expect(SharedStore.lastPlaceIfAvailable(from: [store.defaults]) == nil)
+        let invalid = Data("broken".utf8)
+        store.defaults.set(invalid, forKey: SharedStore.lastPlaceKey)
+        store.defaults.set(invalid, forKey: SharedStore.primaryLocationPreferenceKey)
+        #expect(SharedStore.lastPlaceIfAvailable(from: [store.defaults]) == nil)
+        #expect(store.defaults.data(forKey: SharedStore.lastPlaceKey) == invalid)
+    }
+
+    @Test("互換地点が読めない場合は有効なホーム設定を使う")
+    func widgetPlaceFallsBackToValidPrimary() {
+        let store = Self.makeDefaults()
+        defer { Self.clear(store) }
+        let city = SavedPlace(name: "City", detail: "Synthetic", latitude: 20, longitude: 20)
+        SharedStore.savePrimaryLocation(PrimaryLocationPreference(mode: .selectedCity, place: city), to: [store.defaults])
+        let invalid = Data("broken".utf8)
+        store.defaults.set(invalid, forKey: SharedStore.lastPlaceKey)
+        #expect(SharedStore.lastPlaceIfAvailable(from: [store.defaults]) == city)
+        #expect(store.defaults.data(forKey: SharedStore.lastPlaceKey) == invalid)
+    }
+
+    @Test("共有の互換地点が壊れても共有ホームを古い標準地点より優先する")
+    func validSharedHomeBeatsOlderStandardPlace() throws {
+        let standard = Self.makeDefaults()
+        let shared = Self.makeDefaults()
+        defer { Self.clear(standard); Self.clear(shared) }
+        let old = SavedPlace(name: "Old", detail: "Synthetic", latitude: 10, longitude: 10)
+        let selected = SavedPlace(name: "Selected", detail: "Synthetic", latitude: 20, longitude: 20)
+        SharedStore.savePrimaryLocation(PrimaryLocationPreference(mode: .selectedCity, place: old), to: [standard.defaults])
+        SharedStore.savePrimaryLocation(PrimaryLocationPreference(mode: .selectedCity, place: selected), to: [shared.defaults])
+        let invalid = Data("broken".utf8)
+        shared.defaults.set(invalid, forKey: SharedStore.lastPlaceKey)
+        #expect(SharedStore.lastPlaceIfAvailable(from: [standard.defaults, shared.defaults]) == selected)
+        #expect(shared.defaults.data(forKey: SharedStore.lastPlaceKey) == invalid)
     }
 
     private struct TestDefaults {

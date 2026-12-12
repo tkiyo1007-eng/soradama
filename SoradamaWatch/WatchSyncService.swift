@@ -57,6 +57,9 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     /// MainActor上で時刻判定から永続化までを一続きにし、古い設定の逆流を防ぐ。
     @MainActor
     private func applyIfNewest(_ payload: WatchSyncPayload) {
+        // 不正な地点で保存済みの設定や最終適用時刻を上書きしない。
+        guard payload.place.latitude.isFinite, (-90...90).contains(payload.place.latitude),
+              payload.place.longitude.isFinite, (-180...180).contains(payload.place.longitude) else { return }
         let defaults = UserDefaults.standard
         let lastAppliedAt = defaults.object(forKey: Self.lastAppliedAtKey) as? Date
         guard payload.isNewer(than: lastAppliedAt) else { return }

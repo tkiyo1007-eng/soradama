@@ -29,37 +29,20 @@ import XCTest
         let content = app.descendants(matching: .any).matching(identifier: "weather.content").firstMatch
         let details = app.descendants(matching: .any).matching(identifier: "weather.details").firstMatch
         XCTAssertTrue(content.waitForExistence(timeout: 15))
-        for _ in 0..<20 {
-            if details.exists && app.frame.insetBy(dx: 0, dy: 80).intersects(details.frame) { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-            start.press(forDuration: 0.05, thenDragTo: end)
-        }
-        XCTAssertTrue(details.exists && app.frame.intersects(details.frame))
-        // カードの一部が画面下端に触れただけでは文言を確認できない。
-        for _ in 0..<8 {
-            let safe = app.frame.insetBy(dx: 0, dy: 80)
-            if safe.contains(details.frame) { break }
-            let moveDown = details.frame.minY < safe.minY
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: moveDown ? 0.45 : 0.70))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: moveDown ? 0.63 : 0.52))
-            start.press(forDuration: 0.05, thenDragTo: end)
-        }
-        XCTAssertTrue(app.frame.insetBy(dx: 0, dy: 80).contains(details.frame))
         let prefix = language == "ja" ? "日の出・日の入り" : "Sunrise & sunset"
         let label = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
-        for _ in 0..<12 {
-            if label.exists && app.frame.insetBy(dx: 10, dy: 80).intersects(label.frame) { break }
-            let visible = details.frame.intersection(app.frame.insetBy(dx: 10, dy: 80))
-            XCTAssertFalse(visible.isNull || visible.isEmpty)
-            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: visible.maxX - 30, dy: visible.midY))
-            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: visible.minX + 30, dy: visible.midY))
-            start.press(forDuration: 0.05, thenDragTo: end)
+        if maximum {
+            XCTAssertTrue(app.revealWeatherDetail(label, scrolling: content), label.debugDescription)
+        } else {
+            XCTAssertTrue(app.revealWeatherDetail(details, scrolling: content), details.debugDescription)
+            for _ in 0..<12 {
+                if label.exists && details.frame.contains(label.frame) { break }
+                details.swipeLeft()
+            }
+            XCTAssertTrue(label.exists && details.frame.contains(label.frame), label.debugDescription)
         }
-        XCTAssertTrue(label.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.frame.insetBy(dx: 10, dy: 80).contains(label.frame))
         XCTAssertTrue(label.label.contains(language == "ja" ? "データなし" : "No data"), label.label)
-        let frames = XCTAttachment(string: "app=\(app.frame) details=\(details.frame) label=\(label.frame)")
+        let frames = XCTAttachment(string: "app=\(app.frame) label=\(label.frame)")
         frames.name = "polar-product-frames-\(language)"
         frames.lifetime = .keepAlways
         add(frames)
@@ -82,5 +65,26 @@ import XCTest
             chart.lifetime = .keepAlways
             add(chart)
         }
+    }
+}
+
+@MainActor extension XCUIApplication {
+    /// Bring the detail into the viewport below the fixed weather toolbar.
+    func revealWeatherDetail(_ element: XCUIElement, scrolling page: XCUIElement, alsoShowing sibling: XCUIElement? = nil) -> Bool {
+        let viewport = frame.insetBy(dx: 0, dy: 80)
+        for _ in 0..<36 {
+            guard element.exists else {
+                page.swipeUp()
+                continue
+            }
+            let bounds = sibling.flatMap { $0.exists ? $0.frame.union(element.frame) : nil } ?? element.frame
+            if viewport.contains(bounds), element.isHittable { return true }
+            if bounds.midY > viewport.midY {
+                page.swipeUp(velocity: .slow)
+            } else {
+                page.swipeDown(velocity: .slow)
+            }
+        }
+        return false
     }
 }

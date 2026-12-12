@@ -129,6 +129,101 @@ struct SkyVariant: Hashable, Identifiable {
         // 補間を含む1つのキーにして、英語では "Partly cloudy at night" と訳す。
         timeOfDay == .day ? kind.label : String(localized: "夜の\(kind.label)")
     }
+
+    private var landscapeFamily: String {
+        let family: String
+        switch kind {
+        case .clear:
+            switch timeOfDay {
+            case .day: return "Clear"
+            case .night: return "Night"
+            case .dawn, .dusk: return "Twilight"
+            }
+        case .partlyCloudy: family = "Fair"
+        case .cloudy: family = "Cloud"
+        case .fog: family = "Fog"
+        case .drizzle: family = "Drizzle"
+        case .rain: family = "Rain"
+        case .snow: family = "Snow"
+        case .thunderstorm: family = "Storm"
+        }
+        return timeOfDay == .night ? family + "Night" : family
+    }
+
+    func landscapeName(for dateKey: String?, useAlternate: Bool = false) -> String {
+        // Interpret the stored day in UTC so travel and daylight saving cannot change the glass.
+        let dayFormat = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+        let date = dateKey.flatMap { try? dayFormat.parse($0) }
+        let day = date.map { Int($0.timeIntervalSince1970 / 86_400) }
+        return landscapeName(on: day, useAlternate: useAlternate)
+    }
+
+    fileprivate func landscapeName(on day: Int?, useAlternate: Bool = false) -> String {
+        guard let day else { return landscapeName(at: 0) }
+        let phase = timeOfDay == .dawn ? 1 : 0
+        let offset = useAlternate ? 1 : 0
+        return landscapeName(at: (day % 3 + phase + offset + 3) % 3)
+    }
+
+    fileprivate func landscapeName(at index: Int) -> String {
+        let suffix = ["", "B", "C"][index]
+        return "Orb\(landscapeFamily)\(suffix)Landscape"
+    }
+}
+
+/// Full-width home photographs with the glass already in the scene.
+enum HomeForecastPanorama: String {
+    case snowRiver = "HomeSnowRiver"
+    case rainBridge = "HomeRainBridge"
+
+    init?(kind: WeatherKind, timeOfDay: TimeOfDay) {
+        switch (kind, timeOfDay) {
+        case (.snow, .day): self = .snowRiver
+        case (.rain, .night): self = .rainBridge
+        default: return nil
+        }
+    }
+}
+
+/// ホームの玉は、選んだ地点の予報だけから描く。日別の収集記録は参照しない。
+struct ForecastOrbAppearance: Equatable {
+    enum Artwork: Equatable {
+        case glass(String)
+        case panorama(HomeForecastPanorama)
+    }
+
+    let kind: WeatherKind
+    let timeOfDay: TimeOfDay
+    let artwork: Artwork
+
+    init(weather: WeatherBundle) {
+        kind = weather.kind
+        let target = weather.fetchedAt
+        var light: TimeOfDay = weather.isDay ? .day : .night
+        var day: Int?
+        if target.timeIntervalSinceReferenceDate.isFinite, let zone = TimeZone(identifier: weather.timeZoneID) {
+            // A civil day at the forecast location, including its UTC offset at the target instant.
+            let localSeconds = target.timeIntervalSince1970 + Double(zone.secondsFromGMT(for: target))
+            day = Int(exactly: floor(localSeconds / 86_400))
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            if weather.isDay, weather.sunrise.timeIntervalSinceReferenceDate.isFinite,
+               weather.sunset.timeIntervalSinceReferenceDate.isFinite, weather.sunrise < weather.sunset,
+               weather.sunrise <= target, target <= weather.sunset,
+               calendar.isDate(weather.sunrise, inSameDayAs: target),
+               calendar.isDate(weather.sunset, inSameDayAs: target) {
+                light = TimeOfDay.at(target, sunrise: weather.sunrise, sunset: weather.sunset, isDay: true)
+            }
+        }
+        timeOfDay = light
+        let sky = SkyVariant(kind: kind, timeOfDay: light)
+        if let day, let panorama = HomeForecastPanorama(kind: kind, timeOfDay: light) {
+            let index = (day % 4 + 4) % 4
+            artwork = index == 3 ? .panorama(panorama) : .glass(sky.landscapeName(at: index))
+        } else {
+            artwork = .glass(sky.landscapeName(on: day))
+        }
+    }
 }
 
 /// 1日ぶんの空が結晶化した「空玉」。
@@ -152,7 +247,11 @@ struct DailyOrb: Codable, Identifiable, Equatable {
     /// 1.8.0 より前の空玉は日本向けだったため、北半球として扱う。
     var hemisphere: Hemisphere = .northern
 
+    /// Only stored when the date-based photograph would repeat the last collected landscape.
+    var usesAlternateLandscape: Bool?
+
     enum CodingKeys: String, CodingKey {
+        case usesAlternateLandscape
         case dateKey
         case kind
         case tempMax
@@ -191,6 +290,7 @@ struct DailyOrb: Codable, Identifiable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        usesAlternateLandscape = try container.decodeIfPresent(Bool.self, forKey: .usesAlternateLandscape)
         dateKey = try container.decode(String.self, forKey: .dateKey)
         kind = try container.decode(WeatherKind.self, forKey: .kind)
         tempMax = try container.decode(Double.self, forKey: .tempMax)
@@ -204,6 +304,11 @@ struct DailyOrb: Codable, Identifiable, Equatable {
     }
 
     var id: String { dateKey }
+
+    var landscapeName: String {
+        SkyVariant(kind: kind, timeOfDay: timeOfDay)
+            .landscapeName(for: dateKey, useAlternate: usesAlternateLandscape == true)
+    }
 
     var date: Date? { Self.keyFormatter.date(from: dateKey) }
 
@@ -304,6 +409,17 @@ struct OrbRecordResult: Equatable {
     var isFullMoon: Bool = false
 }
 
+/// 天気取得の成功と、空玉の記録成功を区別する。待機時は保存値を変えない。
+enum OrbRecordOutcome: Equatable {
+    case recorded(OrbRecordResult)
+    case waitingForDailyForecast(hasExistingOrb: Bool)
+
+    var recordedResult: OrbRecordResult? {
+        guard case let .recorded(result) = self else { return nil }
+        return result
+    }
+}
+
 /// 空玉のローカル保存。1年でも365件程度なので UserDefaults の JSON で十分。
 /// アプリ本体の UserDefaults に加えて App Group にも書き込み、
 /// ウィジェットからも今日の玉を表示できるようにする。
@@ -316,7 +432,7 @@ final class OrbStore {
     /// 復元のプレビュー後に新しい空玉が記録されたことを検出する世代番号。
     private(set) var revision: UInt64 = 0
 
-    private static var stores: [UserDefaults] {
+    private static var defaultStores: [UserDefaults] {
         var result: [UserDefaults] = [.standard]
         if let shared = UserDefaults(suiteName: SharedStore.appGroupID) {
             result.append(shared)
@@ -324,11 +440,21 @@ final class OrbStore {
         return result
     }
 
-    private init() {
+    private let stores: [UserDefaults]
+
+    /// A fresh reader lets extensions observe writes from the app process.
+    convenience init() {
+        self.init(stores: Self.defaultStores)
+    }
+
+    /// テストは固有の一時suiteを注入し、実App Groupやsingletonへ触れない。
+    /// 通常のsharedは従来の保存先をそのまま使う。
+    init(stores: [UserDefaults]) {
+        self.stores = stores
         // 既存ユーザーのデータはアプリ側の UserDefaults にだけあるため、
         // 両方のストアを読んでマージする(ウィジェット側では App Group のみにある)
         var merged: [String: DailyOrb] = [:]
-        for store in Self.stores.reversed() {
+        for store in stores.reversed() {
             if let data = store.data(forKey: Self.storageKey),
                let decoded = try? JSONDecoder().decode([String: DailyOrb].self, from: data) {
                 merged.merge(decoded) { _, new in new }
@@ -337,6 +463,14 @@ final class OrbStore {
         orbs = merged
     }
 
+    #if DEBUG
+    /// 旧版の記録を含む画面テスト専用。永続化先を持たない。
+    convenience init(qaLegacyOrb: DailyOrb) {
+        self.init(stores: [])
+        orbs = [qaLegacyOrb.dateKey: qaLegacyOrb]
+    }
+    #endif
+
     /// 連続記録日数がこの節目に達したとき、その日の玉がクリスタルになる。
     private static let milestoneStreaks: Set<Int> = [7, 14, 30, 50, 100, 200, 365]
 
@@ -344,8 +478,8 @@ final class OrbStore {
     /// 現在地(先頭ページ)の取得成功時に呼ばれる。
     @available(*, deprecated, message: "Use recordToday(from:placeName:latitude:) to localize the orb's season.")
     @discardableResult
-    func recordToday(from bundle: WeatherBundle, placeName: String) -> OrbRecordResult {
-        recordToday(from: bundle, placeName: placeName, hemisphere: .northern)
+    func recordToday(from bundle: WeatherBundle, placeName: String) -> OrbRecordOutcome {
+        recordToday(from: bundle, placeName: placeName, hemisphere: .northern, now: .now)
     }
 
     /// 緯度から半球だけを導き、正確な座標は空玉に保存しない。
@@ -353,66 +487,104 @@ final class OrbStore {
     func recordToday(
         from bundle: WeatherBundle,
         placeName: String,
-        latitude: Double
-    ) -> OrbRecordResult {
+        latitude: Double,
+        now: Date = .now
+    ) -> OrbRecordOutcome {
         recordToday(
             from: bundle,
             placeName: placeName,
-            hemisphere: Hemisphere.at(latitude: latitude)
+            hemisphere: Hemisphere.at(latitude: latitude),
+            now: now
         )
     }
 
     private func recordToday(
         from bundle: WeatherBundle,
         placeName: String,
-        hemisphere: Hemisphere
-    ) -> OrbRecordResult {
-        let key = DailyOrb.key(for: Date())
-        let isFirstToday = orbs[key] == nil
-        let today = bundle.dayForecast()
-        let kind = today?.kind ?? bundle.kind
+        hemisphere: Hemisphere,
+        now: Date
+    ) -> OrbRecordOutcome {
+        // 保存キーは従来どおり端末の日付。日別予報の選択だけは地点の日付。
+        let key = DailyOrb.key(for: now)
+        let existing = orbs[key]
+        let isFirstToday = existing == nil
+        guard let today = bundle.dayForecast(for: now),
+              Self.canRecordTemperature(today.tempMax),
+              Self.canRecordTemperature(today.tempMin),
+              today.tempMin <= today.tempMax else {
+            // 現在気温や別の日の予報を代用せず、メモリ・revision・全保存先を保持する。
+            return .waitingForDailyForecast(hasExistingOrb: !isFirstToday)
+        }
+        let kind = today.kind
+        // These are the place attributes stored with an orb, including in old backups.
+        // A refresh keeps the light of its first recording; a new place gets its own sky.
+        let samePlaceOrb = existing.flatMap {
+            $0.placeName == placeName && $0.hemisphere == hemisphere ? $0 : nil
+        }
+        let recordedTime = samePlaceOrb?.timeOfDay ?? TimeOfDay.at(
+            now, sunrise: bundle.displaySunrise, sunset: bundle.displaySunset, isDay: bundle.isDay
+        )
 
-        let alreadyHasKind = orbs.values.contains { $0.kind == kind }
-        let otherKindsCollected = Set(orbs.values.map(\.kind)).subtracting([kind]).count
-        let completesZukan = !alreadyHasKind && otherKindsCollected == WeatherKind.allCases.count - 1
-        let streakIncludingToday = consecutiveDays(before: Date()) + 1
+        // Find the preceding collected date during the existing collection check; even a
+        // years-long gap needs no sorting or day-by-day calendar lookup.
+        var collectedKinds: Set<WeatherKind> = []
+        var previous: DailyOrb?
+        for recorded in orbs.values {
+            collectedKinds.insert(recorded.kind)
+            if isFirstToday && recorded.dateKey < key && recorded.dateKey > (previous?.dateKey ?? "") {
+                previous = recorded
+            }
+        }
+        let alreadyHasKind = collectedKinds.contains(kind)
+        let completesZukan = !alreadyHasKind && collectedKinds.count == WeatherKind.allCases.count - 1
+        let streakIncludingToday = consecutiveDays(before: now) + 1
         // 節気の日と満月の夜も「特別な一日」としてクリスタルにする
-        let now = Date()
         let isSpecialDay = SolarTerm.on(now) != nil
             || (!bundle.isDay && MoonPhase.on(now) == .fullMoon)
-        let isMilestone = kind == .thunderstorm
+        let isMilestone = samePlaceOrb?.isMilestone == true || kind == .thunderstorm
             || Self.milestoneStreaks.contains(streakIncludingToday)
             || completesZukan
             || isSpecialDay
 
-        let orb = DailyOrb(
+        var orb = DailyOrb(
             dateKey: key,
             kind: kind,
-            tempMax: today?.tempMax ?? bundle.temperature,
-            tempMin: today?.tempMin ?? bundle.temperature,
+            tempMax: today.tempMax,
+            tempMin: today.tempMin,
             humidity: bundle.humidity,
-            precipProbability: today?.precipitationProbability,
+            precipProbability: today.precipitationProbability,
             placeName: placeName,
             isMilestone: isMilestone,
-            timeOfDay: TimeOfDay.at(
-                Date(),
-                sunrise: bundle.displaySunrise,
-                sunset: bundle.displaySunset,
-                isDay: bundle.isDay
-            ),
+            timeOfDay: recordedTime,
             hemisphere: hemisphere
         )
+        guard OrbBackupCodec.isValidOrb(orb) else {
+            return .waitingForDailyForecast(hasExistingOrb: !isFirstToday)
+        }
+        if let existing {
+            orb.usesAlternateLandscape = existing.usesAlternateLandscape
+        } else if let previous, previous.landscapeName == orb.landscapeName {
+            orb.usesAlternateLandscape = true
+        }
         orbs[key] = orb
         revision &+= 1
         persist()
-        return OrbRecordResult(
+        return .recorded(OrbRecordResult(
             isFirstToday: isFirstToday,
             streak: streakIncludingToday,
             isMilestone: isMilestone,
             isNewKind: !alreadyHasKind,
             solarTerm: orb.solarTerm,
             isFullMoon: orb.moonPhase == MoonPhase.fullMoon
-        )
+        ))
+    }
+
+    /// 独自の物理温度範囲は設けず、既存の摂氏/華氏表示で安全に整数化できるかを確認。
+    /// NaN・無限大・極端な有限値はJSONやInt変換へ渡さない。
+    private static func canRecordTemperature(_ value: Double) -> Bool {
+        value.isFinite && UnitSystem.allCases.allSatisfy {
+            Int(exactly: $0.convert(value).rounded()) != nil
+        }
     }
 
     func orb(for date: Date) -> DailyOrb? {
@@ -420,8 +592,11 @@ final class OrbStore {
     }
 
     /// 今日から遡って何日連続で玉があるか。
-    var streak: Int {
-        orbs[DailyOrb.key(for: Date())] != nil ? consecutiveDays(before: Date()) + 1 : 0
+    var streak: Int { streak(at: Date()) }
+
+    /// Use one captured date for coherent widget/card values at midnight.
+    func streak(at date: Date) -> Int {
+        orbs[DailyOrb.key(for: date)] != nil ? consecutiveDays(before: date) + 1 : 0
     }
 
     /// 指定日の"前日"から遡って、何日連続で玉があるか(指定日自体は数えない)。
@@ -522,13 +697,14 @@ final class OrbStore {
             hottest: monthOrbs.max { $0.tempMax < $1.tempMax },
             coldest: monthOrbs.min { $0.tempMin < $1.tempMin },
             milestoneCount: monthOrbs.filter(\.isMilestone).count,
-            kindCounts: counts
+            kindCounts: counts,
+            firstSnowDate: monthOrbs.first { $0.kind == .snow }?.date
         )
     }
 
     private func persist() {
         if let data = try? JSONEncoder().encode(orbs) {
-            for store in Self.stores {
+            for store in stores {
                 store.set(data, forKey: Self.storageKey)
             }
         }
@@ -538,7 +714,6 @@ final class OrbStore {
     /// メモリ上のコレクションを切り替える。途中失敗時は書込み済みストアを戻す。
     private func persistImported(_ importedOrbs: [String: DailyOrb]) throws {
         let data = try JSONEncoder().encode(importedOrbs)
-        let stores = Self.stores
         let previous = stores.map { $0.data(forKey: Self.storageKey) }
 
         for (index, store) in stores.enumerated() {
@@ -570,14 +745,21 @@ struct MonthSummary {
     let milestoneCount: Int
     let kindCounts: [WeatherKind: Int]
 
-    /// その月をひとことで言い表す見出し。
-    var headline: String {
-        guard orbCount > 0 else { return String(localized: "空を集めはじめました") }
+    // 記録のある日だけを振り返る。実際の初雪の日とは区別する。
+    var firstSnowDate: Date? = nil
+
+    enum Highlight: Equatable {
+        case firstSnow(Date), firstOrb, sunny, rainy, milestone, varied
+    }
+
+    var highlight: Highlight {
+        if let firstSnowDate { return .firstSnow(firstSnowDate) }
+        guard orbCount > 1 else { return .firstOrb }
         let sunnyRatio = Double(sunnyDays) / Double(orbCount)
         let rainyRatio = Double(rainyDays) / Double(orbCount)
-        if sunnyRatio >= 0.6 { return String(localized: "よく晴れたひと月でした") }
-        if rainyRatio >= 0.5 { return String(localized: "雨の記憶が多いひと月でした") }
-        if milestoneCount > 0 { return String(localized: "特別な空に出会えたひと月でした") }
-        return String(localized: "いろんな空があったひと月でした")
+        if sunnyRatio >= 0.6 { return .sunny }
+        if rainyRatio >= 0.5 { return .rainy }
+        if milestoneCount > 0 { return .milestone }
+        return .varied
     }
 }

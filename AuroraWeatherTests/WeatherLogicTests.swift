@@ -45,21 +45,19 @@ struct WeatherLogicTests {
         #expect(seen.count >= 2)
     }
 
-    @Test("降水の可能性を示す一言は現在の晴れを決めつけない")
-    func comingPrecipitationDoesNotClaimCurrentSunshine() {
-        for line in OrbVoice.rainComingLines {
-            #expect(!line.contains("今は晴れ") && !line.localizedCaseInsensitiveContains("clear for now"))
-        }
-        let now = Date()
-        let snow = [HourForecast(id: 0, date: now, temperature: 1, kind: .snow,
-                                 isDay: true, precipitationProbability: 90)]
+    @Test("曇りや霧で降水予報が一部だけあるときは、その確率を伝える")
+    func comingPrecipitationDoesNotClaimCurrentSunshine() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snow = [HourForecast(id: 0, date: now.addingTimeInterval(3600), temperature: 1, kind: .snow,
+                                 isDay: true, precipitationProbability: 89.6)]
         for kind in [WeatherKind.cloudy, .fog] {
             let weather = WeatherBundle(fetchedAt: now, timeZoneID: "Asia/Tokyo", temperature: 5,
                                         apparentTemperature: 4, kind: kind, isDay: true,
                                         humidity: 90, windSpeed: 2, windDirection: 0, pressure: 1010,
                                         uvIndex: nil, visibility: nil, sunrise: now, sunset: now,
                                         hours: snow, days: [])
-            #expect(OrbVoice.rainComingLines.contains(OrbVoice.line(for: weather)))
+            let line = try #require(Self.homeVoice(for: weather, now: now))
+            #expect(line == String(localized: "今後10時間に、降水確率\(90)%の時間帯があります"))
         }
     }
 
@@ -76,6 +74,63 @@ struct WeatherLogicTests {
         #expect(NotificationService.rainCandidate(hours: [hour(0, .nan, 3600)], now: now) == nil)
     }
 
+    @Test("雨通知は同じ時刻の矛盾や欠測を採用せず、別の有効な時刻を選ぶ")
+    func rainNotificationRejectsDuplicateTimes() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func hour(_ id: Int, _ probability: Double?, _ offset: TimeInterval) -> HourForecast {
+            HourForecast(id: id, date: now.addingTimeInterval(offset), temperature: 20, kind: .clear, isDay: true, precipitationProbability: probability)
+        }
+        for duplicate in [hour(1, 0, 7200), hour(1, nil, 7200)] {
+            let ambiguous = [hour(0, 90, 7200), duplicate]
+            #expect(NotificationService.rainCandidate(hours: ambiguous, now: now) == nil)
+            let later = hour(2, 60, 10800)
+            #expect(NotificationService.rainCandidate(hours: ambiguous + [later], now: now)?.hour.id == 2)
+            #expect(NotificationService.rainCandidate(hours: [later] + Array(ambiguous.reversed()), now: now)?.hour.id == 2)
+        }
+    }
+
+    @Test("雨通知は直前1時間の開始より30分前に予約できる予報を選ぶ")
+    func rainNotificationUsesIntervalStart() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func hour(_ id: Int, _ offset: Double) -> HourForecast {
+            HourForecast(id: id, date: now.addingTimeInterval(offset), temperature: 20, kind: .clear, isDay: true, precipitationProbability: 70)
+        }
+        #expect(NotificationService.rainCandidate(hours: [hour(0, 3600), hour(1, 5400)], now: now) == nil)
+        let candidate = NotificationService.rainCandidate(hours: [hour(3, 4 * 3600), hour(2, 2 * 3600)], now: now)
+        #expect(candidate?.hour.id == 2)
+        #expect(candidate?.start == now.addingTimeInterval(3600))
+        #expect(candidate?.start.addingTimeInterval(-1800) == now.addingTimeInterval(1800))
+        #expect(NotificationService.rainCandidate(hours: [hour(4, 13 * 3600)], now: now) == nil)
+    }
+
+    @Test("雨通知は50%と予約可能な時間の境界を守る")
+    func rainNotificationThresholdAndWindowBoundaries() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func forecast(_ probability: Double, startsAfter seconds: TimeInterval) -> HourForecast {
+            HourForecast(id: 0, date: now.addingTimeInterval(seconds + 3600), temperature: 20,
+                         kind: .rain, isDay: true, precipitationProbability: probability)
+        }
+        #expect(NotificationService.rainCandidate(hours: [forecast(49.9, startsAfter: 3600)], now: now) == nil)
+        #expect(NotificationService.rainCandidate(hours: [forecast(50, startsAfter: 3600)], now: now) != nil)
+        #expect(NotificationService.rainCandidate(hours: [forecast(50, startsAfter: 1800)], now: now) == nil)
+        #expect(NotificationService.rainCandidate(hours: [forecast(50, startsAfter: 1801)], now: now) != nil)
+        #expect(NotificationService.rainCandidate(hours: [forecast(50, startsAfter: 12 * 3600 - 1)], now: now) != nil)
+        #expect(NotificationService.rainCandidate(hours: [forecast(50, startsAfter: 12 * 3600)], now: now) == nil)
+    }
+
+    @Test("雨通知の日英書式は地点・時間帯・確率を正しい順で表示する")
+    func rainNotificationLocalizedFormat() throws {
+        let key = "%@では%@〜%@の降水確率は%lld%%です。"
+        let englishPath = try #require(Bundle.main.path(forResource: "en", ofType: "lproj"))
+        let english = try #require(Bundle(path: englishPath))
+        let format = english.localizedString(forKey: key, value: nil, table: nil)
+        #expect(format != key)
+        let en = String(format: format, "Tokyo", "8:00 AM", "9:00 AM", Int64(70))
+        #expect(en == "Tokyo: 70% chance of precipitation from 8:00 AM to 9:00 AM.")
+        let ja = String(format: key, "東京", "8:00", "9:00", Int64(70))
+        #expect(ja == "東京では8:00〜9:00の降水確率は70%です。")
+    }
+
     @Test("朝の傘案内は欠測や不正値が混じると判断しない")
     func morningNotificationRequiresValidProbabilities() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -83,16 +138,16 @@ struct WeatherLogicTests {
             HourForecast(id: id, date: now.addingTimeInterval(Double(id) * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: probability)
         }
         let end = now.addingTimeInterval(7200)
-        #expect(NotificationService.morningProbability(hours: [hour(0, 0), hour(1, 100)], from: now, through: end) == 100)
+        #expect(NotificationService.morningProbability(hours: [hour(1, 0), hour(2, 100)], from: now, through: end) == 100)
         for invalid: Double? in [nil, -1, 101, .nan, .infinity, -.infinity] {
-            #expect(NotificationService.morningProbability(hours: [hour(0, 0), hour(1, invalid)], from: now, through: end) == nil)
+            #expect(NotificationService.morningProbability(hours: [hour(1, 0), hour(2, invalid)], from: now, through: end) == nil)
         }
     }
 
     @Test("朝の傘案内は12時間を連続して覆う予報が必要")
     func morningNotificationRequiresContinuousCoverage() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let hours = (0..<12).map { i in
+        let hours = (1...12).map { i in
             HourForecast(id: i, date: start.addingTimeInterval(Double(i) * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: 0)
         }
         let end = start.addingTimeInterval(12 * 3600)
@@ -100,6 +155,22 @@ struct WeatherLogicTests {
         #expect(NotificationService.morningProbability(hours: Array(hours.dropFirst()), from: start, through: end) == nil)
         #expect(NotificationService.morningProbability(hours: hours.enumerated().filter { $0.offset != 5 }.map(\.element), from: start, through: end) == nil)
         #expect(NotificationService.morningProbability(hours: Array(hours.dropLast()), from: start, through: end) == nil)
+    }
+
+    @Test("朝の傘案内は直前1時間の確率を期間に重ねて判定する")
+    func morningNotificationUsesPrecedingHour() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func hour(_ index: Int, _ probability: Double) -> HourForecast {
+            HourForecast(id: index, date: start.addingTimeInterval(Double(index) * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: probability)
+        }
+        let end = start.addingTimeInterval(12 * 3600)
+        let base = (1...12).map { hour($0, $0 == 12 ? 80 : 10) }
+        #expect(NotificationService.morningProbability(hours: [hour(0, 100)] + base + [hour(13, 100)], from: start, through: end) == 80)
+        #expect(NotificationService.morningProbability(hours: Array(base.dropLast()), from: start, through: end) == nil)
+        let halfHourStart = start.addingTimeInterval(1800)
+        let halfHourEnd = end.addingTimeInterval(1800)
+        #expect(NotificationService.morningProbability(hours: base + [hour(13, 90)], from: halfHourStart, through: halfHourEnd) == 90)
+        #expect(NotificationService.morningProbability(hours: base, from: halfHourStart, through: halfHourEnd) == nil)
     }
 
     // MARK: - 傘指数・洗濯指数が見る時間の窓
@@ -184,33 +255,32 @@ struct WeatherLogicTests {
         #expect(bundle.dayForecast(for: now)?.id == 1)
     }
 
-    // MARK: - 一言と傘指数の食い違い
+    // MARK: - 空玉の一言と傘の案内
 
-    /// 「☀️ 晴れ／空にひとつも雲がありません」の真下に「傘指数82% 傘が必須です」が
-    /// 並ぶ画面を実機で見つけた。どちらの数字も正しいのに、壊れて見える。
-    /// 晴れていても雨が近いときは、一言のほうを雨寄りに切り替える。
-    @Test("晴れでも数時間後に雨なら一言が雨寄りになる")
-    func voiceWarnsAboutComingRain() {
-        let now = Date()
-        var hours: [HourForecast] = []
-        for index in 0..<24 {
-            hours.append(HourForecast(
-                id: index,
-                date: now.addingTimeInterval(Double(index) * 3600),
-                temperature: 23,
-                kind: .clear,
-                isDay: true,
-                precipitationProbability: index >= 6 ? 82 : 10
-            ))
+    @Test("傘の案内で伝えられる10時間以内の降水は一言に重ねない")
+    func voiceDefersToCompleteUmbrellaForecast() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let hours = (1...10).map { index in
+            HourForecast(id: index, date: now.addingTimeInterval(Double(index) * 3600),
+                         temperature: 23, kind: .clear, isDay: true,
+                         precipitationProbability: index == 10 ? 60 : 10)
         }
-        let sunny = Self.bundle(hours: hours)
-        let line = OrbVoice.line(for: sunny)
-        #expect(!line.contains("雲がありません"), "傘が必須なのに『雲がありません』と言っている")
+        #expect(Self.homeVoice(for: Self.bundle(hours: hours), now: now) == nil)
+    }
+
+    @Test("同時刻で食い違う降水確率を一言に使わない")
+    func voiceIgnoresAmbiguousPrecipitation() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let duplicates = [90.0, 0.0].enumerated().map { index, probability in
+            HourForecast(id: index, date: now.addingTimeInterval(3600), temperature: 20,
+                         kind: .clear, isDay: true, precipitationProbability: probability)
+        }
+        #expect(Self.homeVoice(for: Self.bundle(hours: duplicates), now: now) == String(localized: "今日の空を、ひと玉に"))
     }
 
     @Test("予報が足りないときは一日中の晴れを約束しない")
     func voiceIsNeutralWhenForecastIsIncomplete() {
-        #expect(OrbVoice.line(for: Self.bundle(hours: [])) == String(localized: "今日の空を、ひと玉に"))
+        #expect(Self.homeVoice(for: Self.bundle(hours: [])) == String(localized: "今日の空を、ひと玉に"))
     }
 
     @Test("時間が飛んだ先の雨を12時間以内の予報に含めない")
@@ -218,17 +288,50 @@ struct WeatherLogicTests {
         let now = Date()
         let hours = [
             HourForecast(id: 0, date: now, temperature: 20, kind: .clear, isDay: true, precipitationProbability: 0),
-            HourForecast(id: 1, date: now.addingTimeInterval(13 * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: 90)
+            HourForecast(id: 1, date: now.addingTimeInterval(14 * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: 90)
         ]
         let weather = Self.bundle(hours: hours)
-        #expect(weather.maxPrecipitationProbability(withinHours: 12, now: now) == 0)
-        #expect(OrbVoice.line(for: weather) == String(localized: "今日の空を、ひと玉に"))
+        #expect(weather.maxPrecipitationProbability(withinHours: 12, now: now) == nil)
+        #expect(Self.homeVoice(for: weather, now: now) == String(localized: "今日の空を、ひと玉に"))
+    }
+
+    @Test("一言の降水確率は直前1時間と対象期間の重なりで判定する")
+    func voiceProbabilityUsesPrecedingIntervals() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func hour(_ i: Int, _ probability: Double) -> HourForecast {
+            HourForecast(id: i, date: now.addingTimeInterval(Double(i) * 3600), temperature: 20, kind: .clear, isDay: true, precipitationProbability: probability)
+        }
+        let hours = [hour(0, 100)] + (1...12).map { hour($0, $0 == 12 ? 80 : 0) } + [hour(13, 100)]
+        let bundle = Self.bundle(hours: hours)
+        #expect(bundle.maxPrecipitationProbability(withinHours: 12, now: now) == 80)
+        #expect(bundle.hasCompletePrecipitationForecast(withinHours: 12, now: now))
+        let laterRain = try #require(Self.homeVoice(for: bundle, now: now))
+        #expect(laterRain == String(localized: "10〜12時間後に、降水確率\(80)%の時間帯があります"))
+        let truncated = Self.bundle(hours: Array(hours.dropLast(2)))
+        #expect(!truncated.hasCompletePrecipitationForecast(withinHours: 12, now: now))
+        #expect(bundle.maxPrecipitationProbability(withinHours: 12, now: now.addingTimeInterval(1800)) == 100)
+    }
+
+    @Test("雨の対象時間が過ぎると一言も現在の予報に合わせて変わる")
+    func voiceChangesWhenRainWindowPasses() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let hours = (0...25).map { index in
+            HourForecast(id: index, date: start.addingTimeInterval(Double(index) * 3600),
+                         temperature: 20, kind: .clear, isDay: true,
+                         precipitationProbability: index == 1 ? 80 : 0)
+        }
+        let weather = Self.bundle(hours: hours)
+        let during = Self.homeVoice(for: weather, now: start)
+        let after = try #require(Self.homeVoice(for: weather, now: start.addingTimeInterval(3600)))
+        #expect(during == nil)
+        #expect(!after.contains("%"))
+        #expect(weather.hasCompletePrecipitationForecast(withinHours: 12, now: start.addingTimeInterval(3600)))
     }
 
     /// 逆に、本当に一日晴れているときは晴れの一言のままであること。
     @Test("雨の気配がなければ晴れの一言のまま")
-    func voiceStaysSunnyWhenDry() {
-        let now = Date()
+    func voiceStaysSunnyWhenDry() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         var hours: [HourForecast] = []
         for index in 0..<24 {
             hours.append(HourForecast(
@@ -237,8 +340,9 @@ struct WeatherLogicTests {
                 precipitationProbability: 5
             ))
         }
-        let line = OrbVoice.line(for: Self.bundle(hours: hours))
-        #expect(!line.contains("傘"), "雨の気配がないのに傘の話をしている")
+        let line = try #require(Self.homeVoice(for: Self.bundle(hours: hours), now: now))
+        #expect([String(localized: "澄んだ空が広がっています"), String(localized: "今日の玉、とびきり透明です"),
+                 String(localized: "すっきり晴れた空です")].contains(line))
     }
 
     // MARK: - 単位換算
@@ -248,6 +352,20 @@ struct WeatherLogicTests {
         #expect(UnitSystem.celsius.convert(25) == 25)
         #expect(abs(UnitSystem.fahrenheit.convert(0) - 32) < 0.001)
         #expect(abs(UnitSystem.fahrenheit.convert(100) - 212) < 0.001)
+    }
+
+    @Test("気温表示は範囲外の保存値を推測せず欠測にする")
+    func temperatureDisplayHandlesUnrepresentableValues() {
+        #expect(UnitSystem.celsius.degrees(20.5) == "21°")
+        #expect(UnitSystem.celsius.degrees(-2.5) == "-3°")
+        #expect(UnitSystem.fahrenheit.degrees(0) == "32°")
+        for units in [UnitSystem.celsius, .fahrenheit] {
+            for value in [Double.nan, .infinity, -.infinity, 1e100, -1e100] {
+                #expect(units.degrees(value) == "--°")
+            }
+            #expect(units.degrees(nil) == "--°")
+        }
+        #expect(UnitSystem.fahrenheit.degrees(6e18) == "--°")
     }
 
     /// 華氏を選んだのに風速が m/s のままだったので、まとめて切り替わるようにした。
@@ -288,8 +406,8 @@ struct WeatherLogicTests {
         #expect(WindCompassView.directionName(360) == WindCompassView.directionName(0))
         #expect(WindCompassView.directionName(-90) == WindCompassView.directionName(270))
         #expect(WindCompassView.directionName(450) == WindCompassView.directionName(90))
-        #expect(WindCompassView.directionName(.nan) == WindCompassView.directionName(0))
-        #expect(WindCompassView.directionName(.infinity) == WindCompassView.directionName(0))
+        #expect(WindCompassView.directionName(.nan) == String(localized: "データなし"))
+        #expect(WindCompassView.directionName(.infinity) == String(localized: "データなし"))
     }
 
     // MARK: - WMO コードの対応
@@ -304,6 +422,26 @@ struct WeatherLogicTests {
         #expect(WeatherKind(wmoCode: 61) == .rain)
         #expect(WeatherKind(wmoCode: 71) == .snow)
         #expect(WeatherKind(wmoCode: 95) == .thunderstorm)
+    }
+
+    @Test("提供元の全コードと未定義コードを区別する")
+    func documentedWeatherCodesAndGaps() {
+        // Open-Meteo の WMO Weather interpretation codes。
+        let groups: [([Int], WeatherKind)] = [
+            ([0, 1], .clear), ([2], .partlyCloudy), ([3], .cloudy),
+            ([45, 48], .fog), ([51, 53, 55, 56, 57], .drizzle),
+            ([61, 63, 65, 66, 67, 80, 81, 82], .rain),
+            ([71, 73, 75, 77, 85, 86], .snow),
+            ([95, 96, 97, 99], .thunderstorm),
+        ]
+        for (codes, expected) in groups {
+            for code in codes {
+                #expect(WeatherKind(wmoCode: code) == expected, "code: \(code)")
+            }
+        }
+        for code in [-1, 4, 44, 46, 52, 54, 62, 64, 72, 74, 76, 78, 83, 84, 87, 94, 98, 100, 999] {
+            #expect(WeatherKind(wmoCode: code) == nil, "code: \(code)")
+        }
     }
 
     // MARK: - 現在地の扱い
@@ -324,6 +462,10 @@ struct WeatherLogicTests {
 
     // MARK: - 補助
 
+    private static func homeVoice(for weather: WeatherBundle, now: Date = .now) -> String? {
+        OrbVoice.line(for: weather, rain: UmbrellaForecast(weather: weather, now: now))
+    }
+
     private static func bundle(hours: [HourForecast]) -> WeatherBundle {
         WeatherBundle(
             fetchedAt: Date(), timeZoneID: "Asia/Tokyo",
@@ -338,6 +480,18 @@ struct WeatherLogicTests {
 
 /// 空玉まわり。日付キーとシードは「同じ日は必ず同じ見た目」を支えている。
 struct OrbLogicTests {
+
+    @Test("保存された空玉の不正な割合は欠測として表示する") @MainActor
+    func invalidOrbPercentagesAreUnavailable() {
+        let locale = Locale(identifier: "en_US")
+        let missing = String(localized: "情報なし", locale: locale)
+        for value: Double? in [nil, .nan, .infinity, -.infinity, -1, 101, 1e100] {
+            #expect(OrbCollectionView.percentageText(value, locale: locale) == missing)
+        }
+        #expect(OrbCollectionView.percentageText(0, locale: locale) == "0%")
+        #expect(OrbCollectionView.percentageText(74.9, locale: locale) == "75%")
+        #expect(OrbCollectionView.percentageText(100, locale: locale) == "100%")
+    }
 
     @Test("旧版の空玉JSONは追加フィールドが無くても読める")
     func legacyDailyOrbJSONUsesDefaults() throws {

@@ -6,26 +6,35 @@ enum OrbVoice {
     /// このあと雨が来るとみなす降水確率のしきい値
     private static let rainComingThreshold: Double = 60
 
-    static func line(for weather: WeatherBundle) -> String {
-        let now = Date()
+    static func line(for weather: WeatherBundle, rain: UmbrellaForecast) -> String? {
+        let now = rain.window.start
+        if weather.kind.isDry {
+            // 傘のカードが示す時間帯と確率を、直前の一言で重ねない。
+            if let peak = rain.peak {
+                if peak.probability >= rainComingThreshold { return nil }
+            } else if let chance = weather.maxPrecipitationProbability(withinHours: UmbrellaForecast.hours, now: now),
+                      chance >= rainComingThreshold {
+                return String(localized: "今後10時間に、降水確率\(Int(chance.rounded()))%の時間帯があります")
+            }
+            // 10時間の集計範囲より先にある予報には、別の時間帯だと明記する。
+            let remainingHours = 12 - UmbrellaForecast.hours
+            if let chance = weather.maxPrecipitationProbability(withinHours: remainingHours, now: rain.window.end),
+               chance >= rainComingThreshold {
+                return String(localized: "10〜12時間後に、降水確率\(Int(chance.rounded()))%の時間帯があります")
+            }
+            if rain.peak == nil || !weather.hasCompletePrecipitationForecast(withinHours: 12, now: now) {
+                return String(localized: "今日の空を、ひと玉に")
+            }
+        }
+
         var pool = lines(for: weather.kind, isDay: weather.isDay)
-        // 今は降っていなくても、このあと雨が来るならそれを最優先で伝える。
-        // 「空にひとつも雲がありません」の真下に傘指数82%が並ぶと、
-        // どちらの数字も正しくてもアプリが壊れているように見えてしまう。
-        if weather.kind.isDry,
-           let probability = weather.maxPrecipitationProbability(withinHours: 12, now: now),
-           probability >= rainComingThreshold {
-            pool = rainComingLines
-        } else if weather.kind.isDry && !weather.hasCompletePrecipitationForecast(withinHours: 12, now: now) {
-            // 欠けた予報から一日中の晴れを約束しない。
-            pool = [String(localized: "今日の空を、ひと玉に")]
-        } else if weather.temperature >= 33 {
+        if weather.temperature >= 33 {
             pool = hotLines
         } else if weather.temperature <= 2 {
             pool = coldLines
         }
         // 日付でシードして、同じ日は同じセリフ・日が違えば変わる
-        let key = DailyOrb.key(for: Date()) + weather.kind.label
+        let key = DailyOrb.key(for: now) + weather.kind.label
         var generator = SeededRandom(seed: stableSeed(for: key))
         let index = Int(generator.next() * Double(pool.count)) % max(pool.count, 1)
         return pool[index]
@@ -45,12 +54,6 @@ enum OrbVoice {
         let index = Int(generator.next() * Double(pool.count)) % max(pool.count, 1)
         return pool[index]
     }
-
-    static let rainComingLines = [
-        String(localized: "このあと雨や雪が降るかも"),
-        String(localized: "空の変化に気をつけて"),
-        String(localized: "お出かけ前に天気を確認"),
-    ]
 
     private static let hotLines = [
         String(localized: "空玉、あつあつです"),

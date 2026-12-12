@@ -59,11 +59,15 @@ struct OrbShareImageKey: Hashable {
     let dateKey: String
     let decoration: SeasonalEvent?
     let novemberAccent: Bool
+    let localeID: String
+    let textSize: DynamicTypeSize
 
-    init(orb: DailyOrb, seasonal: SeasonalContext) {
+    init(orb: DailyOrb, seasonal: SeasonalContext, locale: Locale = .current, textSize: DynamicTypeSize = .large) {
         dateKey = orb.dateKey
         decoration = seasonal.decoration(for: orb)
         novemberAccent = seasonal.isNovemberAccent
+        localeID = locale.identifier
+        self.textSize = textSize
     }
 }
 
@@ -74,7 +78,8 @@ struct OrbCollectionView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.seasonalContext) private var seasonal
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage(TodayOrbWidgetDiscovery.dismissedKey) private var isWidgetGuideDismissed = false
+    @Environment(\.locale) private var locale
+    @AppStorage private var isWidgetGuideDismissed: Bool
     @State private var displayedMonth = Date()
     @State private var selectedOrb: DailyOrb?
     /// ImageRenderer は重いので、body評価のたびに実行せず月が変わったときだけ作り直す
@@ -90,18 +95,35 @@ struct OrbCollectionView: View {
     @State private var widgetInstallationCheckGeneration = 0
     @State private var showWidgetGuide = false
 
-    private let store = OrbStore.shared
+    private let store: OrbStore
+    private let isolatedUnits: UnitSystem?
+    private let checksWidgetInstallation: Bool
 
     /// `initialSelectedOrb` を渡すと、その玉の詳細(共有ボタン付き)を開いた状態で表示する。
     /// 天気画面の「今日の空玉」から、記録した玉を見て共有するまでを1タップにするため。
-    init(initialSelectedOrb: DailyOrb? = nil) {
+    init(initialSelectedOrb: DailyOrb? = nil, store: OrbStore = .shared,
+         guideDefaults: UserDefaults? = nil, isolatedUnits: UnitSystem? = nil,
+         checksWidgetInstallation: Bool = true, initialMonth: Date = .now) {
         _selectedOrb = State(initialValue: initialSelectedOrb)
+        _displayedMonth = State(initialValue: initialMonth)
+        _isWidgetGuideDismissed = AppStorage(wrappedValue: false, TodayOrbWidgetDiscovery.dismissedKey, store: guideDefaults)
+        self.store = store
+        self.isolatedUnits = isolatedUnits
+        self.checksWidgetInstallation = checksWidgetInstallation
     }
 
     /// 設定で選ばれた気温の単位(摂氏/華氏)に合わせて表示する
-    private static func degrees(_ celsius: Double) -> String {
-        "\(Int(SharedStore.units().convert(celsius).rounded()))°"
+    private func degrees(_ celsius: Double) -> String {
+        (isolatedUnits ?? SharedStore.units()).degrees(celsius)
     }
+
+    static func percentageText(_ value: Double?, locale: Locale = .current) -> String {
+        guard let value, value.isFinite, (0...100).contains(value) else {
+            return String(localized: "情報なし", locale: locale)
+        }
+        return value.rounded().formatted(.percent.scale(1).locale(locale))
+    }
+
     private let calendar = Calendar.current
 
     private static let monthTitleFormatter: DateFormatter = {
@@ -116,20 +138,18 @@ struct OrbCollectionView: View {
         NavigationStack {
             ZStack {
                 LinearGradient(
-                    colors: [Color(red: 0.07, green: 0.09, blue: 0.22), Color(red: 0.16, green: 0.15, blue: 0.36)],
+                    colors: [DaylightPalette.sky, DaylightPalette.mist],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .ignoresSafeArea()
 
                 ScrollView {
+                    let showsGuideFirst = OrbRecordingGuidePresentation(orbCount: store.orbs.count) != .established
                     VStack(spacing: 18) {
-                        monthHeader
-                        OrbRecordingGuide(orbCount: store.orbs.count) {
-                            dismiss()
-                        }
-                        weekdayHeader
-                        orbGrid
+                        if showsGuideFirst { recordingGuide }
+                        monthCalendar
+                        if !showsGuideFirst { recordingGuide }
                         statsRow
                         if TodayOrbWidgetDiscovery.shouldShow(
                             hasOrb: !store.orbs.isEmpty,
@@ -141,21 +161,24 @@ struct OrbCollectionView: View {
                         zukanSection
                             .padding(.top, 20)
                         WeatherAttributionFooter()
-                            .tint(Color(red: 0.72, green: 0.86, blue: 1.0))
+                            .tint(DaylightPalette.accent)
                     }
                     .padding(16)
                 }
+                .accessibilityIdentifier("orb.collection.content")
             }
             .navigationTitle("空玉コレクション")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(DaylightPalette.sky, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     shareButton
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("閉じる") { dismiss() }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(DaylightPalette.ink)
                         .accessibilityIdentifier("orb.collection.close")
                 }
             }
@@ -168,7 +191,7 @@ struct OrbCollectionView: View {
             }
             .sheet(isPresented: $showMonthSummary) {
                 if let summary = store.summary(forMonthOf: displayedMonth) {
-                    MonthSummaryView(summary: summary, orbs: store.orbs(inMonthOf: displayedMonth))
+                    MonthSummaryView(summary: summary, orbs: store.orbs(inMonthOf: displayedMonth), isolatedUnits: isolatedUnits)
                 }
             }
         }
@@ -196,16 +219,16 @@ struct OrbCollectionView: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "rectangle.stack.badge.plus")
                     .font(.title2)
-                    .foregroundStyle(Color(red: 0.70, green: 0.84, blue: 1.0))
+                    .foregroundStyle(DaylightPalette.accent)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("ホーム画面に空玉を飾る")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(DaylightPalette.ink)
                     Text("アプリを開かないときも、今日の空玉と連続日数をひと目で見られます。")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(DaylightPalette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -216,9 +239,9 @@ struct OrbCollectionView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(DaylightPalette.secondaryInk)
                         .frame(width: 44, height: 44)
-                        .background(Color.white.opacity(0.10), in: Circle())
+                        .background(DaylightPalette.glass, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("ウィジェットの案内を閉じる")
@@ -230,16 +253,16 @@ struct OrbCollectionView: View {
             } label: {
                 Label("追加方法を見る", systemImage: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DaylightPalette.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color.white.opacity(0.12), in: Capsule())
+                    .background(DaylightPalette.glass, in: Capsule())
             }
             .buttonStyle(.plain)
         }
         .padding(14)
         .background(
             LinearGradient(
-                colors: [Color.white.opacity(0.13), Color(red: 0.43, green: 0.55, blue: 0.90).opacity(0.16)],
+                colors: [.white, DaylightPalette.mist],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
@@ -261,6 +284,7 @@ struct OrbCollectionView: View {
 
     @MainActor
     private func refreshWidgetInstallationState() async {
+        guard checksWidgetInstallation else { return }
         widgetInstallationCheckGeneration &+= 1
         let generation = widgetInstallationCheckGeneration
         let state = await TodayOrbWidgetDiscovery.installationState()
@@ -273,6 +297,45 @@ struct OrbCollectionView: View {
 
     // MARK: 月ナビゲーション
 
+    private var recordingGuide: some View {
+        OrbRecordingGuide(orbCount: store.orbs.count) { dismiss() }
+    }
+
+    private var monthCalendar: some View {
+        VStack(spacing: 10) {
+            monthHeader
+                .padding(.horizontal, 6)
+            weekdayHeader
+            orbGrid
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .background {
+            GeometryReader { geometry in
+                ZStack(alignment: .bottom) {
+                    LinearGradient(colors: [Color(red: 0.10, green: 0.18, blue: 0.29),
+                                            Color(red: 0.035, green: 0.065, blue: 0.12)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image("OrbGalleryShore")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: 108, alignment: .bottom)
+                        .clipped()
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                                     .init(color: .white.opacity(0.18), location: 0.30),
+                                                     .init(color: .white.opacity(0.58), location: 0.68),
+                                                     .init(color: .white.opacity(0.91), location: 1)],
+                                             startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
+        .padding(.horizontal, -8)
+    }
+
     private var monthHeader: some View {
         HStack {
             Button {
@@ -280,15 +343,16 @@ struct OrbCollectionView: View {
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.10), in: Circle())
+                    .background(.white.opacity(0.11), in: Circle())
             }
             // 記号だけのボタンは VoiceOver が名前を読めないので、意味を付ける
             .accessibilityLabel("前の月")
             Spacer()
             Text(Self.monthTitleFormatter.string(from: displayedMonth))
-                .font(.title3.weight(.semibold))
+                .font(.system(.title3, design: .serif).weight(.semibold))
+                .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
             Spacer()
             Button {
@@ -296,11 +360,12 @@ struct OrbCollectionView: View {
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(canGoForward ? .white.opacity(0.85) : .white.opacity(0.25))
+                    .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.10), in: Circle())
+                    .background(.white.opacity(0.11), in: Circle())
             }
             .accessibilityLabel("次の月")
+            .opacity(canGoForward ? 1 : 0.48)
             .disabled(!canGoForward)
         }
     }
@@ -330,11 +395,11 @@ struct OrbCollectionView: View {
     }
 
     private var weekdayHeader: some View {
-        HStack {
+        HStack(spacing: 0) {
             ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { _, day in
                 Text(day)
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(.white.opacity(0.86))
                     .frame(maxWidth: .infinity)
             }
         }
@@ -349,7 +414,7 @@ struct OrbCollectionView: View {
     }
 
     private var orbGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 12) {
             ForEach(Array(monthDays.enumerated()), id: \.offset) { _, day in
                 if let day {
                     daySlot(day)
@@ -372,22 +437,13 @@ struct OrbCollectionView: View {
                 selectedOrb = orb
             } label: {
                 VStack(spacing: 3) {
-                    NovemberWeatherOrb(orb: orb, size: 38, enabled: seasonal.isNovemberAccent)
-                        .seasonalOrbAccent(seasonal.decoration(for: orb), size: 38)
-                        .novemberOrbAccent(seasonal.isNovemberAccent && orb.dateKey.hasPrefix("2026-11-") && orb.season == .autumn, size: 38)
-                        .background {
-                            if seasonal.isNovemberAccent && orb.dateKey.hasPrefix("2026-11-") && orb.season == .autumn {
-                                Circle()
-                                    .fill(Color.orange.opacity(0.18))
-                                    .blur(radius: 8)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                     Text("\(dayNumber)")
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(0.86))
                         // 日付は玉の読み上げ名に入っているので重ねて読まない
                         .accessibilityHidden(true)
+                    NovemberWeatherOrb(orb: orb, size: 38, enabled: seasonal.isNovemberAccent)
+                        .seasonalOrbAccent(seasonal.decoration(for: orb), size: 38)
                 }
                 .frame(minWidth: 44, minHeight: 52)
                 .contentShape(Rectangle())
@@ -398,17 +454,17 @@ struct OrbCollectionView: View {
                 : String(localized: "\(orb.dateKey)の空玉、\(orb.season.label)の\(orb.timeOfDay.label)、\(orb.kind.label)")))
         } else {
             VStack(spacing: 3) {
-                Circle()
-                    .strokeBorder(
-                        Color.white.opacity(isFuture ? 0.06 : 0.18),
-                        style: StrokeStyle(lineWidth: 1, dash: [3, 3])
-                    )
-                    .frame(width: 38, height: 38)
                 Text("\(dayNumber)")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(isFuture ? 0.25 : 0.6))
+                    .foregroundStyle(.white.opacity(0.86))
+                Circle()
+                    .strokeBorder(
+                        Color.white.opacity(isFuture ? 0.23 : 0.46),
+                        style: StrokeStyle(lineWidth: 0.8, dash: isFuture ? [] : [2, 3])
+                    )
+                    .frame(width: 38, height: 38)
             }
-            .frame(height: 52)
+            .frame(minHeight: 52)
         }
     }
 
@@ -417,7 +473,7 @@ struct OrbCollectionView: View {
     private var statsRow: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                statCard(value: "\(store.count(inMonthOf: displayedMonth))", label: "今月の空玉")
+                statCard(value: "\(store.count(inMonthOf: displayedMonth))", label: "この月の空玉")
                 statCard(value: "\(store.streak)", label: "連続日数")
             }
             // その月に玉が1つでもあれば、振り返りカードを開ける
@@ -437,10 +493,10 @@ struct OrbCollectionView: View {
                             .opacity(0.6)
                             .accessibilityHidden(true)
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DaylightPalette.ink)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 13)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(DaylightPalette.glass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
@@ -452,14 +508,14 @@ struct OrbCollectionView: View {
         VStack(spacing: 2) {
             Text(value)
                 .font(.system(.title, design: .rounded).weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(DaylightPalette.ink)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(DaylightPalette.secondaryInk)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(DaylightPalette.glass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     // MARK: 空玉ずかん
@@ -488,16 +544,19 @@ struct OrbCollectionView: View {
         // 全時間帯を数えると 18/16 のような不正な表示になる。
         let completed = SkyVariant.zukanCollectedCount(in: collected)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            let headingLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout())
+            headingLayout {
                 Text("空玉ずかん")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                Spacer()
+                    .foregroundStyle(DaylightPalette.ink)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                 Text("\(completed)/\(total) コンプリート")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(DaylightPalette.secondaryInk)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 14) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 14) {
                 ForEach(entries) { variant in
                     let has = collected.contains(variant)
                     Button {
@@ -511,23 +570,23 @@ struct OrbCollectionView: View {
                             } else {
                                 ZStack {
                                     Circle()
-                                        .fill(Color.white.opacity(0.06))
+                                        .fill(Color.white.opacity(0.75))
                                     Circle()
-                                        .strokeBorder(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                        .strokeBorder(DaylightPalette.accent.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                     Image(systemName: "questionmark")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.white.opacity(0.35))
+                                        .foregroundStyle(DaylightPalette.secondaryInk)
                                 }
                                 .frame(width: 46, height: 46)
                             }
                             Text(has ? variant.label : "？？？")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(has ? 0.7 : 0.35))
+                                .foregroundStyle(DaylightPalette.secondaryInk)
                                 // 日本語の「夜のくもり」は1行で収まるが、英語の
                                 // "Thunderstorm at night" は省略されてしまう。
                                 // 2行まで許し、縮小率も広げて語尾が切れないようにする。
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.7)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                                .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.7)
                                 .multilineTextAlignment(.center)
                         }
                     }
@@ -537,15 +596,14 @@ struct OrbCollectionView: View {
             }
             Text("同じ天気でも、昼と夜では別の玉になります")
                 .font(.caption2)
-                // 0.45 では紺の背景とのコントラストが 4.5:1 を下回るので少し明るくする
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(DaylightPalette.secondaryInk)
 
-            Divider().overlay(Color.white.opacity(0.15))
+            Divider().overlay(DaylightPalette.accent.opacity(0.18))
 
             seasonRow
         }
         .padding(16)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(DaylightPalette.glass, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     /// 季節の空とマジックアワーの収集状況
@@ -555,8 +613,8 @@ struct OrbCollectionView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text("季節の空")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-            HStack(spacing: 10) {
+                .foregroundStyle(DaylightPalette.ink)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 10) {
                 ForEach(Season.allCases, id: \.self) { season in
                     let has = seasons.contains(season)
                     VStack(spacing: 4) {
@@ -564,15 +622,16 @@ struct OrbCollectionView: View {
                             OrbView(orb: archetype(for: SkyVariant(kind: .clear, timeOfDay: .day), season: season), size: 40)
                         } else {
                             Circle()
-                                .strokeBorder(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                .strokeBorder(DaylightPalette.accent.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 .frame(width: 40, height: 40)
                         }
                         Text(has ? season.skyName : season.label)
                             // 固定サイズだと文字を大きくする設定が効かないので、可変の最小サイズにする
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white.opacity(has ? 0.7 : 0.3))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .foregroundStyle(DaylightPalette.secondaryInk)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.7)
+                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -586,19 +645,21 @@ struct OrbCollectionView: View {
                             OrbView(orb: archetype(for: SkyVariant(kind: .clear, timeOfDay: time)), size: 26, showsSeason: false)
                         } else {
                             Circle()
-                                .strokeBorder(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                                .strokeBorder(DaylightPalette.accent.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
                                 .frame(width: 26, height: 26)
                         }
                         Text(has ? time.skyLabel : String(localized: "？？？"))
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(has ? 0.7 : 0.3))
+                            .foregroundStyle(DaylightPalette.secondaryInk)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            Text("日の出・日の入りの前後1時間に開くと、特別な空が残ります")
+            Text("その日の空玉を初めて記録したのが日の出・日の入りの前後1時間なら、朝焼けや夕暮れが残ります")
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(DaylightPalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("orb.catalog.magicHourHint")
         }
     }
 
@@ -614,13 +675,13 @@ struct OrbCollectionView: View {
                 preview: SharePreview("空玉コレクション", image: image)
             ) {
                 Image(systemName: "square.and.arrow.up")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DaylightPalette.ink)
             }
-            .accessibilityLabel("今月の空を共有")
+            .accessibilityLabel("この月の空を共有")
         } else {
             // 画像生成が終わるまでの一瞬だけプレースホルダ
             Image(systemName: "square.and.arrow.up")
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(DaylightPalette.secondaryInk)
                 .accessibilityHidden(true)
                 .task(id: DailyOrb.key(for: displayedMonth)) { renderMonthShareImage() }
         }
@@ -659,6 +720,8 @@ struct OrbCollectionView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.white.opacity(0.5))
             }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)
         .background(
@@ -678,39 +741,55 @@ struct OrbCollectionView: View {
                 .ignoresSafeArea()
                 .onTapGesture { selectedOrb = nil }
 
-            // 大きな文字では内容が画面に収まらないので、縦にスクロールできる形にする
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    ScrollView {
-                        orbDetailContent(orb)
-                    }
-                    .scrollIndicators(.hidden)
-                    .accessibilityIdentifier("orb.detail.scroll")
+                    scrollingOrbDetail(orb)
                 } else {
-                    orbDetailContent(orb)
+                    ViewThatFits(in: .vertical) {
+                        orbDetailContent(orb)
+                            .fixedSize(horizontal: false, vertical: true)
+                        scrollingOrbDetail(orb)
+                    }
                 }
             }
-            .background(
-                LinearGradient(
-                    colors: [Color(red: 0.10, green: 0.12, blue: 0.28), Color(red: 0.18, green: 0.17, blue: 0.40)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 28, style: .continuous)
-            )
+            .background {
+                let daylight = orb.timeOfDay != .night
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: daylight ? [.white, DaylightPalette.mist, DaylightPalette.sky] :
+                            [Color(red: 0.09, green: 0.16, blue: 0.26), Color(red: 0.13, green: 0.20, blue: 0.33)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(.white.opacity(daylight ? 0.8 : 0.22))
+                    }
+            }
             .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 44)
             .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 24 : 0)
         }
-        .task(id: OrbShareImageKey(orb: orb, seasonal: seasonal)) {
+        .task(id: OrbShareImageKey(orb: orb, seasonal: seasonal, locale: locale, textSize: dynamicTypeSize)) {
             orbShareImage = nil
             let renderer = ImageRenderer(
-                content: singleOrbShareCard(orb, decoration: seasonal.decoration(for: orb))
+                content: singleOrbShareCard(orb, decoration: seasonal.decoration(for: orb),
+                                            locale: locale, novemberAccent: seasonal.isNovemberAccent)
+                    .environment(\.locale, locale)
+                    .environment(\.dynamicTypeSize, dynamicTypeSize)
             )
+            renderer.proposedSize = ProposedViewSize(width: 360, height: nil)
             renderer.scale = 3
             if let uiImage = renderer.uiImage {
                 orbShareImage = Image(uiImage: uiImage)
             }
         }
+    }
+
+    private func scrollingOrbDetail(_ orb: DailyOrb) -> some View {
+        ScrollView {
+            orbDetailContent(orb)
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityIdentifier("orb.detail.scroll")
     }
 
     /// 詳細の横並びの行。大きな文字のときだけ縦並びにする。
@@ -720,57 +799,88 @@ struct OrbCollectionView: View {
             : AnyLayout(HStackLayout(spacing: 10))
     }
 
+    private func recordedMetric(_ title: LocalizedStringKey, percentage: Double?, ink: Color) -> some View {
+        let value = Self.percentageText(percentage, locale: locale)
+        let label = Text(title).font(.subheadline).foregroundStyle(ink.opacity(0.84))
+        let reading = Text(verbatim: value).font(.subheadline.weight(.semibold)).monospacedDigit()
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                label.fixedSize()
+                Spacer(minLength: 0)
+                reading.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                label
+                reading
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(ink)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: value))
+    }
+
     /// 玉の詳細の中身。文字が折り返せるよう、1行に固定しない。
     private func orbDetailContent(_ orb: DailyOrb) -> some View {
-        VStack(spacing: 14) {
-            NovemberWeatherOrb(orb: orb, size: 130, enabled: seasonal.isNovemberAccent)
-                .seasonalOrbAccent(seasonal.decoration(for: orb), size: 130)
+        let daylight = orb.timeOfDay != .night
+        let ink = daylight ? DaylightPalette.ink : Color.white
+        let actionFill = daylight ? DaylightPalette.accent.opacity(0.12) : Color.white.opacity(0.15)
+        return VStack(spacing: 14) {
+            OrbDisplayStage(orb: orb, size: 154, decoration: seasonal.decoration(for: orb))
                 .padding(.top, 8)
             VStack(spacing: 4) {
                 if let date = orb.date {
-                    Text(date.formatted(.dateTime.locale(Locale.current).year().month().day().weekday()))
+                    Text(date.formatted(.dateTime.locale(locale).year().month().day().weekday()))
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                         .accessibilityIdentifier("orb.detail.date")
                 }
                 Text("\(orb.placeName)・\(orb.kind.label)")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.8))
-                Text("最高 \(Self.degrees(orb.tempMax)) / 最低 \(Self.degrees(orb.tempMin))")
+                    .foregroundStyle(ink.opacity(0.8))
+                Text("最高 \(degrees(orb.tempMax)) / 最低 \(degrees(orb.tempMin))")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                // 大きな文字では横に2つ並べると数字と%が割れるので、縦に並べる
-                detailRowLayout {
-                    Label("\(Int(orb.humidity))%", systemImage: "humidity")
-                    if let probability = orb.precipProbability {
-                        Label("\(Int(probability))%", systemImage: "umbrella")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.65))
-                .padding(.top, 2)
+                    .foregroundStyle(ink.opacity(0.9))
+                Text("予報の記録です。今の天気と異なることがあります。")
+                    .font(.caption2)
+                    .foregroundStyle(ink.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+
+            VStack(alignment: .leading, spacing: 8) {
+                recordedMetric("記録時の湿度", percentage: orb.humidity, ink: ink)
+                    .accessibilityIdentifier("orb.detail.humidity")
+                Divider().overlay(ink.opacity(0.14))
+                recordedMetric("一日の最大降水確率", percentage: orb.precipProbability, ink: ink)
+                    .accessibilityIdentifier("orb.detail.precipitation")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(ink.opacity(daylight ? 0.045 : 0.06), in: RoundedRectangle(cornerRadius: 12))
 
             // その日が節気・満月なら、それを主役として見せる
             if let term = orb.solarTerm {
                 VStack(spacing: 2) {
                     Text(term.label)
                         .font(.system(.title3, design: .serif).weight(.semibold))
-                        .foregroundStyle(Color(red: term.accent.r, green: term.accent.g, blue: term.accent.b))
+                        .foregroundStyle(daylight ? DaylightPalette.accent : Color(red: term.accent.r, green: term.accent.g, blue: term.accent.b))
                     Text(term.poem)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(ink.opacity(0.7))
                         .multilineTextAlignment(.center)
                 }
             } else if let phase = orb.moonPhase, phase != .newMoon {
                 Text(phase.label)
                     .font(.system(.subheadline, design: .serif).weight(.medium))
-                    .foregroundStyle(Color(red: 1.0, green: 0.95, blue: 0.8))
+                    .foregroundStyle(daylight ? DaylightPalette.accent : Color(red: 1.0, green: 0.95, blue: 0.8))
             }
 
             Text("「\(OrbVoice.line(for: orb))」")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(ink.opacity(0.75))
                 .multilineTextAlignment(.center)
 
             detailRowLayout {
@@ -783,11 +893,11 @@ struct OrbCollectionView: View {
                     ) {
                         Label("共有", systemImage: "square.and.arrow.up")
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(ink)
                             .padding(.horizontal, 22)
                             // 押せる範囲を 44pt 以上にする
                             .frame(minHeight: 44)
-                            .background(Color.white.opacity(0.15), in: Capsule())
+                            .background(actionFill, in: Capsule())
                     }
                     .accessibilityLabel(Self.singleOrbShareAccessibilityLabel(for: orb))
                     .accessibilityIdentifier("orb.detail.share")
@@ -799,10 +909,10 @@ struct OrbCollectionView: View {
                     // カプセルの見た目のうち文字の部分しか押せなくなる
                     Text("閉じる")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                         .padding(.horizontal, 22)
                         .frame(minHeight: 44)
-                        .background(Color.white.opacity(0.15), in: Capsule())
+                        .background(actionFill, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .accessibilityIdentifier("orb.detail.close")
@@ -865,23 +975,32 @@ struct OrbCollectionView: View {
     }
 
     /// 1日ぶんの空玉をSNSに貼れる縦型カード
-    func singleOrbShareCard(_ orb: DailyOrb, decoration: SeasonalEvent?) -> some View {
+    func singleOrbShareCard(_ orb: DailyOrb, decoration: SeasonalEvent?, locale: Locale = .current, novemberAccent: Bool = false) -> some View {
         VStack(spacing: 12) {
-            NovemberWeatherOrb(orb: orb, size: 120, animated: false, enabled: seasonal.isNovemberAccent)
+            NovemberWeatherOrb(orb: orb, size: 120, animated: false, enabled: novemberAccent)
                 .seasonalOrbAccent(decoration, size: 120)
                 // 季節の光の輪は玉の外側まで広がるので、飾りのある日だけ上を空けて切れないようにする
                 .padding(.top, decoration == nil ? 6 : 24)
             if let date = orb.date {
-                Text(date.formatted(.dateTime.locale(Locale.current).year().month().day().weekday()))
+                Text(date.formatted(.dateTime.locale(locale).year().month().day().weekday()))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
             }
-            Text("\(orb.placeName)・\(orb.kind.label)  最高\(Self.degrees(orb.tempMax))/最低\(Self.degrees(orb.tempMin))")
+            Text("\(orb.placeName)・\(orb.kind.label)  最高\(degrees(orb.tempMax))/最低\(degrees(orb.tempMin))")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("予報の記録です。今の天気と異なることがあります。")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.8))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Text("「\(OrbVoice.line(for: orb))」")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.7))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 2) {
                 Text("空玉 — 空を集める天気アプリ")
                     .font(.caption2)
@@ -893,6 +1012,7 @@ struct OrbCollectionView: View {
             .padding(.top, 2)
         }
         .padding(26)
+        .frame(width: 360)
         .background(
             LinearGradient(
                 colors: [Color(red: 0.07, green: 0.09, blue: 0.22), Color(red: 0.16, green: 0.15, blue: 0.36)],

@@ -178,7 +178,7 @@ struct GrowthEngagementTests {
         #expect(!presentation.initiallyExpanded)
         #expect(presentation.title == String(localized: "空玉はいつ残る？"))
         #expect(presentation.summary
-                == String(localized: "アプリで自分の空の天気を取得できたとき、自動で記録されます。"))
+                == String(localized: "アプリで自分の空の当日の日別予報が揃ったとき、自動で記録されます。"))
     }
 
     private static func orb(
