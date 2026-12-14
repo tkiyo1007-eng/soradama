@@ -46,6 +46,7 @@ final class WeatherViewModel {
     private var primaryPlace: SavedPlace
     private(set) var showsLastKnownLocation = false
     private var lastLocationAttempt: ContinuousClock.Instant?
+    private var refreshingLocation = false
     private var primaryPlaceRevision = UUID()
     private var requestTokens: [String: UUID] = [:]
     private var cacheSaveTask: Task<Void, Never>?
@@ -218,19 +219,34 @@ final class WeatherViewModel {
 
     /// 起動直後のactiveや許可ダイアログからの復帰とは区別して呼ぶ。
     func refreshAfterBackground(now: ContinuousClock.Instant = .now) async {
-        let due = lastLocationAttempt.map { $0.duration(to: now) >= .seconds(1800) } ?? true
-        guard !Task.isCancelled else { return }
-        if due, primaryLocationMode == .currentLocation, selectionID == primaryPlace.id {
-            lastLocationAttempt = now
-            let revision = primaryPlaceRevision
-            showsLastKnownLocation = true
-            if let located = try? await resolveCurrentLocation(allowPermissionRequest: false),
-               !Task.isCancelled, primaryPlaceRevision == revision, selectionID == primaryPlace.id {
-                setPrimaryPlace(located, mode: .currentLocation, select: false, automatic: true)
+        await refreshPage(selectionID, manual: false, now: now)
+    }
+
+    func pullToRefresh(_ id: String) async {
+        await refreshPage(id, manual: true, now: .now)
+    }
+
+    private func refreshPage(_ id: String, manual: Bool, now: ContinuousClock.Instant) async {
+        guard !Task.isCancelled, selectionID == id else { return }
+        // 測位の間隔と天気の再取得間隔は別。近くの同じ街なら既存の予報を使える。
+        let due = lastLocationAttempt.map { $0.duration(to: now) >= .seconds(900) } ?? true
+        if primaryLocationMode == .currentLocation, id == primaryPlace.id {
+            guard !refreshingLocation else { return }
+            if manual || due {
+                refreshingLocation = true
+                defer { refreshingLocation = false }
+                lastLocationAttempt = now
+                // 測位が中断されても、前の地点を確認済みの現在地として表示しない。
+                showsLastKnownLocation = true
+                let revision = primaryPlaceRevision
+                let located = try? await resolveCurrentLocation(allowPermissionRequest: false)
+                guard !Task.isCancelled, primaryPlaceRevision == revision, selectionID == id else { return }
+                if let located {
+                    setPrimaryPlace(located, mode: .currentLocation, select: false, automatic: true)
+                }
             }
         }
-        guard !Task.isCancelled else { return }
-        await ensureLoaded(selectionID)
+        await ensureLoaded(id, force: manual)
     }
 
     private func recentWeather(for id: String, now: Date = .now) -> WeatherBundle? {
@@ -260,7 +276,7 @@ final class WeatherViewModel {
         }
 
         do {
-            let bundle = try await weatherService.fetch(latitude: place.latitude, longitude: place.longitude)
+            let bundle = try await weatherService.fetch(latitude: place.latitude, longitude: place.longitude, includeYesterday: true)
             guard isCurrentRequest(token, for: place) else { return }
             bundles[id] = bundle
             cachedBundleIDs.remove(id)

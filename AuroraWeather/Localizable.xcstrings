@@ -1,6 +1,14 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "最高は昨日と同じ": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Same high as yesterday"}}}},
+    "最高は昨日より%@°高め": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "High %@° above yesterday’s"}}}},
+    "最高は昨日より%@°低め": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "High %@° below yesterday’s"}}}},
+    "外に出るなら、首元まで暖かく。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "A scarf would come in handy."}}}},
+    "涼しい服装で、飲み物も忘れずに。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Dress lightly and bring water."}}}},
+    "外はひんやり。上着を一枚。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It’s chilly. Take a jacket."}}}},
+    "昨日より一枚多めに着て出かけましょう。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "An extra layer may help today."}}}},
+    "脱ぎ着しやすい服がよさそうです。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Try layers you can take off easily."}}}},
     "天気の表示期限が切れました": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The weather is too old to display"}}}},
     "この月、最初の雪の空玉は%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "First snow orb of the month on %@"}}}},
     "この月、最初に集めた空です": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your first sky of the month"}}}},

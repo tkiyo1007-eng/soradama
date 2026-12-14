@@ -847,6 +847,62 @@ private func partlyCloudyQAHeader(language: String) -> String {
         add(shot)
     }
 
+    func testPullToRefreshResolvesVisibleLocation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQAForegroundLocation",
+                               "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launch()
+        defer { app.terminate() }
+        let place = app.buttons["weather.choosePlace"]
+        XCTAssertTrue(place.waitForExistence(timeout: 15))
+        XCTAssertTrue(place.label.contains("上越市"))
+        let scroll = app.scrollViews["weather.content"]
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        let moved = NSPredicate(format: "label CONTAINS %@", "QA Harbor")
+        XCTAssertTrue(app.buttons.matching(moved).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.otherElements["weather.header"].label.contains("20°"))
+    }
+
+    func testHighComparisonAndTipInBothLanguages() throws {
+        for lang in ["ja", "en"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQACompareHigh", "-SoradamaQAWinterWeather", "clear",
+                                   "-SoradamaQAZeroRain", "-AppleLanguages", "(\(lang))", "-AppleLocale", lang == "ja" ? "ja_JP" : "en_US"]
+            if lang == "en" { app.launchArguments += ["-SoradamaQAFahrenheit", "-SoradamaQACompactWidth"] }
+            app.launch()
+            defer { app.terminate() }
+            let header = app.otherElements["weather.header"]
+            XCTAssertTrue(header.waitForExistence(timeout: 15))
+            XCTAssertTrue(header.label.contains(lang == "ja" ? "最高は昨日より5°低め" : "High 9° below yesterday’s"), header.label)
+            XCTAssertTrue(header.label.contains(lang == "ja" ? "首元まで暖かく" : "A scarf"), header.label)
+            try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription])
+        }
+    }
+
+    func testComparisonRemainsReadableAfterScrollingAtMaximumType() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQACompareHigh", "-SoradamaQAWinterWeather", "clear",
+                               "-SoradamaQAZeroRain", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        defer { app.terminate() }
+        let header = app.otherElements["weather.header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 15))
+        let scroll = app.scrollViews["weather.content"]
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.76))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.40))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .init(rawValue: 230), thenHoldForDuration: 0.3)
+        XCTAssertTrue(header.label.contains("最高は昨日より5°低め"))
+        XCTAssertTrue(header.label.contains("首元まで暖かく"))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "high-scrolled"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testReturningFromBackgroundUpdatesVisibleCurrentPlace() {
         continueAfterFailure = false
         let app = XCUIApplication()

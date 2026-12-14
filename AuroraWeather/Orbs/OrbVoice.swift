@@ -6,6 +6,43 @@ enum OrbVoice {
     /// このあと雨が来るとみなす降水確率のしきい値
     private static let rainComingThreshold: Double = 60
 
+    /// 表示中の最高気温どうしを引く。華氏の差に32を加えず、丸め方も表示に合わせる。
+    static func highDifference(_ weather: WeatherBundle, now: Date, units: UnitSystem) -> Int? {
+        guard let zone = TimeZone(identifier: weather.timeZoneID) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard calendar.isDate(weather.fetchedAt, inSameDayAs: now),
+              let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)),
+              let todayHigh = units.roundedTemperature(weather.dayForecast(for: now)?.tempMax),
+              let previousHigh = units.roundedTemperature(weather.dayForecast(for: yesterday)?.tempMax)
+        else { return nil }
+        return Int(exactly: Double(todayHigh) - Double(previousHigh))
+    }
+
+    static func highComparison(_ difference: Int) -> String {
+        if difference == 0 { return String(localized: "最高は昨日と同じ") }
+        let amount = String(difference.magnitude)
+        return difference > 0
+            ? String(localized: "最高は昨日より\(amount)°高め")
+            : String(localized: "最高は昨日より\(amount)°低め")
+    }
+
+    /// 雨の時間や傘の要否は直下の案内に任せ、服装を決める手がかりを一つだけ選ぶ。
+    static func outingTip(for weather: WeatherBundle, rain: UmbrellaForecast) -> String? {
+        guard weather.kind.isDry, let peak = rain.peak else { return nil }
+        let feels = weather.apparentTemperature
+        guard feels.isFinite else { return nil }
+        if feels <= 5 { return String(localized: "外に出るなら、首元まで暖かく。") }
+        if feels >= 30 { return String(localized: "涼しい服装で、飲み物も忘れずに。") }
+        if peak.probability >= 50 { return nil }
+        if feels <= 12 { return String(localized: "外はひんやり。上着を一枚。") }
+        if let difference = highDifference(weather, now: rain.window.start, units: .celsius) {
+            if difference <= -5 && feels < 20 { return String(localized: "昨日より一枚多めに着て出かけましょう。") }
+            if difference >= 5 && weather.isDay { return String(localized: "脱ぎ着しやすい服がよさそうです。") }
+        }
+        return nil
+    }
+
     static func line(for weather: WeatherBundle, rain: UmbrellaForecast) -> String? {
         let now = rain.window.start
         if weather.kind.isDry {

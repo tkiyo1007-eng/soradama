@@ -269,7 +269,7 @@ struct WeatherPageView: View {
         .coordinateSpace(name: "weatherScroll")
         .refreshable {
             Haptics.soft()
-            await viewModel.ensureLoaded(place.id, force: true)
+            await viewModel.pullToRefresh(place.id)
         }
         .onChange(of: place) { _, _ in hourlyFocus = nil }
         .onDisappear { hourlyFocus = nil }

@@ -289,7 +289,7 @@ private struct WeatherPresentationQAPreview: View {
         let partialDaily = ProcessInfo.processInfo.arguments.contains("-SoradamaQAPartialDaily")
         let emptyDaily = ProcessInfo.processInfo.arguments.contains("-SoradamaQAEmptyDaily")
         let clearDayProbabilities: [Double?] = ProcessInfo.processInfo.arguments.contains("-SoradamaQADailyPrecipitation") ? [90, 0, nil, 100] : []
-        let days = (0..<(emptyDaily ? 0 : (partialDaily ? 11 : 10))).filter { !(partialDaily && $0 == 3) }.compactMap { index -> DayForecast? in
+        var days = (0..<(emptyDaily ? 0 : (partialDaily ? 11 : 10))).filter { !(partialDaily && $0 == 3) }.compactMap { index -> DayForecast? in
             guard let date = calendar.date(byAdding: .day, value: index, to: day) else { return nil }
             if clearDayProbabilities.indices.contains(index) {
                 return DayForecast(id: index, date: date, kind: .clear, tempMax: 20, tempMin: 11,
@@ -297,6 +297,11 @@ private struct WeatherPresentationQAPreview: View {
             }
             return DayForecast(id: index, date: date, kind: winterKind ?? .partlyCloudy,
                                tempMax: winterKind == nil ? 20 : 7, tempMin: winterKind == nil ? 11 : -4, precipitationProbability: 20)
+        }
+        if ProcessInfo.processInfo.arguments.contains("-SoradamaQACompareHigh"),
+           let today = days.first, let yesterday = calendar.date(byAdding: .day, value: -1, to: day) {
+            days.insert(DayForecast(id: -1, date: yesterday, kind: .clear, tempMax: today.tempMax + 5,
+                                    tempMin: today.tempMin, precipitationProbability: nil), at: 0)
         }
         func sampleWeather(days: [DayForecast], replacingHours: [HourForecast]? = nil) -> WeatherBundle {
             WeatherBundle(fetchedAt: now, timeZoneID: zone.identifier, temperature: winterKind == nil ? 16 : (isDay ? 3 : -1),

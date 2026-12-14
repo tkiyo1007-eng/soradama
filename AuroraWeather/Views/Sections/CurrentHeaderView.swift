@@ -59,7 +59,12 @@ struct CurrentHeaderView: View {
     var body: some View {
         let summary = Self.temperatureSummary(placeName: placeName, weather: weather, degrees: degrees, now: now, isCached: isCached)
         let rain = UmbrellaForecast(weather: weather, now: now)
-        let voice = OrbVoice.line(for: weather, rain: rain)
+        let live = !isCached && !(isCurrentLocation && showsLastKnownLocation)
+        let comparison = live ? OrbVoice.highDifference(weather, now: now, units: units).map(OrbVoice.highComparison) : nil
+        let voice = live && weather.kind.isDry
+            ? OrbVoice.outingTip(for: weather, rain: rain) ?? OrbVoice.line(for: weather, rain: rain)
+            : nil
+        let spokenDetails = [comparison, voice].compactMap { $0 }.joined(separator: locale.language.languageCode?.identifier == "ja" ? "、" : ", ")
         let showsCompactWeather = Self.showsCompactWeather(at: collapseProgress)
         let dayScene = seasonal.winterOrbScene(for: weather)
         let light = SkyLight(weather)
@@ -105,19 +110,21 @@ struct CurrentHeaderView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if !textSize.isAccessibilitySize {
                             ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 22) {
-                                    currentTemperature(maxSize: 76)
-                                    weatherDetails(high: summary.high, low: summary.low)
+                                temperatureRow(high: summary.high, low: summary.low, comparison: comparison)
+                                if let comparison {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        temperatureRow(high: summary.high, low: summary.low, comparison: nil)
+                                        comparisonLabel(comparison)
+                                    }
                                 }
-                                .fixedSize(horizontal: true, vertical: false)
-                                VStack(spacing: 2) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     currentTemperature(maxSize: 76)
-                                    weatherDetails(high: summary.high, low: summary.low)
+                                    weatherDetails(high: summary.high, low: summary.low, comparison: comparison)
                                 }
                             }
                         } else {
                             currentTemperature(maxSize: 114)
-                            weatherDetails(high: summary.high, low: summary.low)
+                            weatherDetails(high: summary.high, low: summary.low, comparison: comparison)
                         }
 
                         if !summary.hasDailyForecast {
@@ -131,11 +138,11 @@ struct CurrentHeaderView: View {
 
                         if let voice {
                             Text(voice)
-                                .font(.footnote.weight(.medium))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundStyle(ink)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 6)
+                                .padding(.top, 3)
                         }
                     }
                     .opacity(showsCompactWeather ? 0 : 1)
@@ -155,7 +162,7 @@ struct CurrentHeaderView: View {
                     .offset(y: reduced ? 0 : (1 - collapseProgress) * 12)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Self.accessibilityLabel(summary: summary.accessibilityLabel, voice: voice, collapseProgress: collapseProgress))
+                .accessibilityLabel(Self.accessibilityLabel(summary: summary.accessibilityLabel, voice: spokenDetails.isEmpty ? nil : spokenDetails, collapseProgress: collapseProgress))
                 .accessibilityIdentifier("weather.header")
                 QuickRainSummary(weather: weather, forecast: rain, onShowHour: onShowHour,
                                  backgroundTint: weather.isDay ? inset : nil)
@@ -165,7 +172,7 @@ struct CurrentHeaderView: View {
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 14)
-            .padding(.bottom, 9)
+            .padding(.bottom, 12)
 
             Group {
                 if let dayScene {
@@ -229,7 +236,22 @@ struct CurrentHeaderView: View {
             )
     }
 
-    private func weatherDetails(high: String, low: String) -> some View {
+    private func temperatureRow(high: String, low: String, comparison: String?) -> some View {
+        HStack(spacing: 18) {
+            currentTemperature(maxSize: 76)
+            weatherDetails(high: high, low: low, comparison: comparison)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func comparisonLabel(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.footnote.weight(.semibold).monospacedDigit())
+            .foregroundStyle(ink.opacity(0.88))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func weatherDetails(high: String, low: String, comparison: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 WeatherIconView(kind: weather.kind, isDay: weather.isDay)
@@ -249,14 +271,14 @@ struct CurrentHeaderView: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
 
-                VStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("最高 \(high)")
                     Text("最低 \(low)")
                 }
             }
             .font(.callout.weight(.medium).monospacedDigit())
             .foregroundStyle(ink.opacity(0.85))
-            .padding(.top, 2)
+            if let comparison { comparisonLabel(comparison) }
         }
     }
 

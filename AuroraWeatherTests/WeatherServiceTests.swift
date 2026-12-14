@@ -29,8 +29,10 @@ struct WeatherServiceTests {
     func livePublicLocationsDecode() async throws {
         let cases: [(Double, Double, String)] = [(35.68, 139.76, "Asia/Tokyo"), (48.85, 2.35, "Europe/Paris")]
         for (latitude, longitude, zone) in cases {
-            let weather = try await WeatherService().fetch(latitude: latitude, longitude: longitude)
+            let weather = try await WeatherService().fetch(latitude: latitude, longitude: longitude, includeYesterday: true)
             #expect(weather.timeZoneID == zone)
+            #expect(OrbVoice.highDifference(weather, now: weather.fetchedAt, units: .celsius) != nil)
+            #expect(weather.upcomingDays(from: weather.fetchedAt).count <= 10)
             #expect(weather.temperature.isFinite && weather.apparentTemperature.isFinite)
             #expect(!weather.hours.isEmpty && !weather.days.isEmpty)
             let hasRainProbability = weather.hours.contains { PrecipitationProbability.valid($0.precipitationProbability) != nil }

@@ -84,7 +84,7 @@ struct WeatherService {
         (20.0...47.5).contains(latitude) && (122.0...154.0).contains(longitude)
     }
 
-    func fetch(latitude: Double, longitude: Double) async throws -> WeatherBundle {
+    func fetch(latitude: Double, longitude: Double, includeYesterday: Bool = false) async throws -> WeatherBundle {
         let useJMA = Self.usesJMAModel(latitude: latitude, longitude: longitude)
 
         var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")
@@ -99,6 +99,10 @@ struct WeatherService {
             .init(name: "forecast_days", value: "10"),
             .init(name: "wind_speed_unit", value: "ms"),
         ]
+        // ホームの最高気温比較だけで使用。降水確率などの補完リクエストは従来どおり。
+        if includeYesterday {
+            queryItems.append(.init(name: "past_days", value: "1"))
+        }
         if useJMA {
             queryItems.append(.init(name: "models", value: "jma_seamless"))
         }

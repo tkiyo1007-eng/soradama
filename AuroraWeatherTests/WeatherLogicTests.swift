@@ -345,6 +345,45 @@ struct WeatherLogicTests {
                  String(localized: "すっきり晴れた空です")].contains(line))
     }
 
+    @Test("前日差は地点の暦・表示単位で計算し、欠測や重複、日付をまたいだデータでは出さない")
+    func yesterdayHighComparison() throws {
+        // New York, the midnight just after a 23-hour day.
+        let date = try #require(ISO8601DateFormatter().date(from: "2026-03-09T04:10:00Z"))
+        let yesterday = date.addingTimeInterval(-23 * 3600)
+        func day(_ date: Date, _ high: Double) -> DayForecast {
+            DayForecast(id: 0, date: date, kind: .clear, tempMax: high, tempMin: 0, precipitationProbability: 0)
+        }
+        let today = day(date, 7)
+        let prior = day(yesterday, 12)
+        func sample(_ days: [DayForecast], feels: Double = 3, rain: Double? = 0) -> WeatherBundle {
+            let hours = (0...12).map { i in
+                HourForecast(id: i, date: date.addingTimeInterval(Double(i) * 3600), temperature: 7,
+                             kind: .clear, isDay: true, precipitationProbability: rain)
+            }
+            return WeatherBundle(fetchedAt: date, timeZoneID: "America/New_York", temperature: 5,
+                                 apparentTemperature: feels, kind: .clear, isDay: true, humidity: 50,
+                                 windSpeed: 3, windDirection: 90, pressure: 1013, uvIndex: nil, visibility: nil,
+                                 sunrise: date, sunset: date, hours: hours, days: days)
+        }
+        let weather = sample([today, prior])
+        #expect(OrbVoice.highDifference(weather, now: date, units: .celsius) == -5)
+        #expect(OrbVoice.highDifference(weather, now: date, units: .fahrenheit) == -9)
+        #expect(OrbVoice.highDifference(weather, now: yesterday, units: .celsius) == nil)
+        #expect(weather.upcomingDays(from: date).count == 1)
+        for days in [[today], [prior], [today, prior, prior], [today, day(yesterday, .nan)], [today, day(yesterday, -4)]] {
+            #expect(OrbVoice.highDifference(sample(days), now: date, units: .celsius) == nil)
+        }
+        #expect(OrbVoice.highDifference(sample([today, day(yesterday, 7)]), now: date, units: .celsius) == 0)
+        #expect(OrbVoice.highDifference(sample([today, day(yesterday, 1)]), now: date, units: .celsius) == 6)
+        func advice(_ w: WeatherBundle) -> String? {
+            OrbVoice.outingTip(for: w, rain: UmbrellaForecast(weather: w, now: date))
+        }
+        #expect(advice(weather) == String(localized: "外に出るなら、首元まで暖かく。"))
+        #expect(advice(sample([], feels: 32)) == String(localized: "涼しい服装で、飲み物も忘れずに。"))
+        #expect(advice(sample([], feels: 13, rain: 80)) == nil)
+        #expect(advice(sample([], rain: nil)) == nil)
+    }
+
     // MARK: - 単位換算
 
     @Test("摂氏・華氏の換算")

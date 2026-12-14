@@ -10,6 +10,7 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var offline = false
     nonisolated(unsafe) private static var invalidTimeZone = false
     nonisolated(unsafe) private static var primaryRequests = 0
+    nonisolated(unsafe) private static var yesterdayRequests = 0
     nonisolated(unsafe) private static var holdZeroLatitude = false
     nonisolated(unsafe) private static var pending: (SyntheticWeatherProtocol, URL, Data)?
 
@@ -68,8 +69,14 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         offline = false
         invalidTimeZone = false
         primaryRequests = 0
+        yesterdayRequests = 0
         holdZeroLatitude = false
         pending = nil
+    }
+
+    static func pastDayCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return yesterdayRequests
     }
 
     static func requestCount() -> Int {
@@ -96,6 +103,7 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         let isInvalidTimeZone = Self.invalidTimeZone
         let holdZero = Self.holdZeroLatitude
         if primary { Self.primaryRequests += 1 }
+        if items.contains(where: { $0.name == "past_days" && $0.value == "1" }) { Self.yesterdayRequests += 1 }
         Self.lock.unlock()
         if isOffline {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
@@ -701,7 +709,61 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         #expect(model.backgroundBundle(at: end.addingTimeInterval(1)) == nil)
     }
 
-    @Test("復帰時は30分に1回だけ現在地を確認し、移動先と登録都市を保持する")
+    @Test("手動更新は15分以内でも毎回測位し、失敗時は前回地点と明示。固定都市・別ページでは測位しない")
+    @MainActor func pullRechecksOnlyVisibleCurrentLocation() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SyntheticWeatherProtocol.self]
+        let session = URLSession(configuration: config)
+        SyntheticWeatherProtocol.reset()
+        defer { session.invalidateAndCancel(); SyntheticWeatherProtocol.reset(); try? FileManager.default.removeItem(at: file) }
+        let home = SavedPlace(name: "A", detail: "", latitude: 0, longitude: 0, isCurrentLocation: true)
+        let moved = SavedPlace(name: "B", detail: "", latitude: 2, longitude: 2, isCurrentLocation: true)
+        let city = SavedPlace(name: "C", detail: "", latitude: 1, longitude: 1)
+        let model = WeatherViewModel(qaPlace: home, service: WeatherService(session: session),
+                                     cache: WeatherCache(fileURL: file), initialFresh: savedBundle(date: .now),
+                                     additionalPlaces: [city])
+        var count = 0
+        model.qaResolveLocation = {
+            count += 1
+            if count == 2 { throw LocationError.unavailable }
+            return moved
+        }
+        await model.pullToRefresh(home.id)
+        #expect(model.pages.first == moved)
+        #expect(model.currentBundle?.temperature == 20)
+        await model.refreshAfterBackground()
+        #expect(count == 1)
+        #expect(SyntheticWeatherProtocol.requestCount() == 1)
+        await model.pullToRefresh(home.id)
+        #expect(model.showsLastKnownLocation)
+        #expect(model.pages.first == moved)
+        await model.pullToRefresh(home.id)
+        #expect(!model.showsLastKnownLocation)
+        #expect(count == 3)
+        #expect(SyntheticWeatherProtocol.requestCount() == 3)
+        #expect(SyntheticWeatherProtocol.pastDayCount() == 3)
+        model.selectionID = city.id
+        await model.pullToRefresh(home.id)
+        await model.pullToRefresh(city.id)
+        #expect(count == 3)
+        #expect(SyntheticWeatherProtocol.requestCount() == 4)
+        model.selectionID = home.id
+        model.qaResolveLocation = { [weak model] in
+            model?.qaSetPrimaryPlace(city)
+            return home
+        }
+        await model.pullToRefresh(home.id)
+        #expect(model.pages.first == city)
+        #expect(model.primaryLocationMode == .selectedCity)
+        #expect(SyntheticWeatherProtocol.requestCount() == 4)
+        model.qaResolveLocation = { Issue.record("Fixed city requested location"); return home }
+        await model.pullToRefresh(city.id)
+        #expect(SyntheticWeatherProtocol.requestCount() == 5)
+        await model.qaWaitForWeatherCacheSave()
+    }
+
+    @Test("復帰時は15分に1回だけ現在地を確認し、移動先と登録都市を保持する")
     @MainActor func foregroundLocationRefresh() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let config = URLSessionConfiguration.ephemeral
@@ -724,9 +786,9 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         await model.refreshAfterBackground(now: start)
         #expect(model.pages == [old, city])
         #expect(model.showsLastKnownLocation)
-        await model.refreshAfterBackground(now: start.advanced(by: .seconds(1799)))
+        await model.refreshAfterBackground(now: start.advanced(by: .seconds(899)))
         #expect(checks == 1)
-        await model.refreshAfterBackground(now: start.advanced(by: .seconds(1800)))
+        await model.refreshAfterBackground(now: start.advanced(by: .seconds(900)))
         #expect(checks == 2)
         #expect(model.pages == [new, city])
         #expect(!model.showsLastKnownLocation)
@@ -745,6 +807,7 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         }
         await Task { await model.refreshAfterBackground(now: start.advanced(by: .seconds(3600))) }.value
         #expect(checks == 3)
+        #expect(model.showsLastKnownLocation)
         model.qaResolveLocation = { checks += 1; return new }
         await model.refreshAfterBackground(now: start.advanced(by: .seconds(3601)))
         #expect(checks == 3)
