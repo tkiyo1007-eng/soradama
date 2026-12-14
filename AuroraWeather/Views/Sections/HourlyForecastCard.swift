@@ -6,6 +6,7 @@ struct HourlyForecastCard: View {
     let degrees: (Double) -> String
     var now: Date = .now
     var focusRequest: FocusRequest? = nil
+    var live = true
     @AccessibilityFocusState(for: .voiceOver) private var focusedHour: Date?
 
     enum ScrollTarget { case columns }
@@ -117,12 +118,19 @@ struct HourlyForecastCard: View {
         formatted == "--°" ? String(localized: "気温の情報なし") : formatted
     }
 
+    func rainMarkers(through last: Date?) -> [Date: RainTiming.Change] {
+        guard live, let last, last > now else { return [:] }
+        let changes = RainTiming.transitions(weather: weather, window: DateInterval(start: now, end: last))
+        return Dictionary(uniqueKeysWithValues: changes.map { ($0.date, $0.change) })
+    }
+
     var body: some View {
         // 表示時刻と配列を一度だけ確定し、日付の変わり目でも各列の判断を揃える。
         let calendar = forecastCalendar
         let candidateHours = Self.columnsForDisplay(weather.hours, now: now, calendar: calendar)
         let displayedHours = candidateHours.filter(\.hasKnownDaylight)
         let currentHourIndex = Self.currentHourIndex(in: displayedHours, now: now, calendar: calendar)
+        let markers = rainMarkers(through: displayedHours.last?.date)
         let allDates = weather.hours.map(\.date)
         let offsets = displayedHours.map { ForecastTimeLabels.repeatedTimeOffset($0.date, among: allDates, in: weather.timeZone) }
         let hasRepeatedTime = offsets.contains { $0 != nil }
@@ -153,6 +161,7 @@ struct HourlyForecastCard: View {
                         HStack(spacing: 10) {
                             ForEach(Array(displayedHours.enumerated()), id: \.element.date) { index, hour in
                                 let isNow = index == currentHourIndex
+                                let marker = markers[hour.date]
                                 let offset = offsets[index]
                                 let probability = PrecipitationProbability.starting(at: hour.date, in: weather.hours)
                                 VStack(spacing: 8) {
@@ -188,6 +197,16 @@ struct HourlyForecastCard: View {
                                     Text(degrees(hour.temperature))
                                         .font(.callout.weight(.semibold))
                                         .foregroundStyle(.white)
+
+                                    if !markers.isEmpty {
+                                        // 空欄も1行分確保し、すべての列で時刻・気温の高さをそろえる。
+                                        Text(verbatim: marker?.label ?? " ")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(marker == .stops
+                                                ? Color(red: 0.66, green: 0.96, blue: 0.82)
+                                                : Color(red: 0.68, green: 0.92, blue: 1))
+                                            .fixedSize()
+                                    }
                                 }
                                 .monospacedDigit()
                                 .padding(.horizontal, 5)
@@ -205,7 +224,7 @@ struct HourlyForecastCard: View {
                                     }
                                 }
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(accessibilityText(isCurrentHour: isNow, hour: hour, probability: probability, offset: offset))
+                                .accessibilityLabel(accessibilityText(isCurrentHour: isNow, hour: hour, probability: probability, offset: offset, marker: marker))
                                 .accessibilityAddTraits(focusRequest?.date == hour.date ? .isSelected : [])
                                 .accessibilityFocused($focusedHour, equals: hour.date)
                                 .accessibilityIdentifier("weather.hourly.hour.\(hour.id)")
@@ -249,7 +268,7 @@ struct HourlyForecastCard: View {
         }
     }
 
-    private func accessibilityText(isCurrentHour: Bool, hour: HourForecast, probability: Double?, offset: String?) -> String {
+    private func accessibilityText(isCurrentHour: Bool, hour: HourForecast, probability: Double?, offset: String?, marker: RainTiming.Change?) -> String {
         // 連結で組み立てると翻訳対象として抽出されないため、補間を含むキーにまとめる
         let timeLabel = Self.accessibilityTimeLabel(
             isCurrentHour: isCurrentHour,
@@ -258,7 +277,12 @@ struct HourlyForecastCard: View {
             offset: offset
         )
         let temperature = Self.accessibilityTemperature(degrees(hour.temperature))
-        let base = String(localized: "\(timeLabel)、\(hour.kind.label)、\(temperature)")
+        let base: String
+        if let marker {
+            base = String(localized: "\(timeLabel)、\(hour.kind.label)、\(marker.label)、\(temperature)")
+        } else {
+            base = String(localized: "\(timeLabel)、\(hour.kind.label)、\(temperature)")
+        }
         return Self.precipitationAccessibilityText(base: base, probability: probability)
     }
 }

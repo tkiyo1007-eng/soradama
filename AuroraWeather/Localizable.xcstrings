@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "%@、%@、%@、%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%1$@, %2$@, %3$@, %4$@"}}}},
+    "再び雨": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain again"}}}},
+    "やみそう": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "May stop"}}}},
+    "降り始め": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain starts"}}}},
+    "今後10時間の最大降水確率%lldパーセント": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Maximum chance of precipitation over the next 10 hours is %lld percent"}}}},
+    "%@ごろにやみ、%@ごろから再び雨": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Easing off around %1$@, back around %2$@"}}}},
+    "%@ごろから再び雨": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain returns around %@"}}}},
+    "%@ごろにやむ見込み": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain should stop around %@"}}}},
+    "%@ごろから雨": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain starting around %@"}}}},
+    "明日%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ tomorrow"}}}},
     "最高は昨日と同じ": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Same high as yesterday"}}}},
     "最高は昨日より%@°高め": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "High %@° above yesterday’s"}}}},
     "最高は昨日より%@°低め": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "High %@° below yesterday’s"}}}},

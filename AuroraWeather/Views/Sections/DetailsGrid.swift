@@ -5,18 +5,22 @@ struct UmbrellaForecast {
     let window: DateInterval
     let peak: PrecipitationProbability.Peak?
     let kind: WeatherKind
+    let rainTiming: RainTiming?
 
-    init(weather: WeatherBundle, now: Date) {
+    init(weather: WeatherBundle, now: Date, live: Bool = true) {
         kind = weather.kind
         window = DateInterval(start: now, duration: Double(Self.hours) * 3600)
+        rainTiming = live ? RainTiming(weather: weather, window: window) : nil
         peak = PrecipitationProbability.peak(hours: weather.hours, from: now, until: window.end)
     }
 
     @MainActor var index: UmbrellaIndexView {
-        UmbrellaIndexView(probability: peak?.probability, kind: kind)
+        UmbrellaIndexView(probability: peak?.probability, kind: kind, rainExpected: rainTiming != nil)
     }
 
     func linkedHour(in weather: WeatherBundle) -> Date? {
+        // 天気の変わり目の列は、降水確率が欠測でも表示される。
+        if let rainTiming { return rainTiming.first }
         guard let peak, peak.probability.rounded() > 0, peak.firstInterval != window else { return nil }
         return HourlyForecastCard.focusableHour(containing: peak.firstInterval.start, weather: weather, now: window.start)
     }
@@ -78,9 +82,17 @@ struct QuickRainSummary: View {
         let peak = forecast.peak
         let probability = PrecipitationProbability.displayedInteger(peak?.probability)
         let advice = UmbrellaAdvice(probability: probability, kind: forecast.kind)
+        let chance = probability.map { String(localized: "今後10時間の最大降水確率 \($0)%", locale: locale) } ?? String(localized: "今後10時間の最大降水確率は不明", locale: locale)
+        if let rain = forecast.rainTiming {
+            let text = rain.text(now: window.start, weather: weather, locale: locale)
+            let reminder = forecast.kind.isDry ? String(localized: "折りたたみ傘があると安心", locale: locale) : advice.headline(during: nil)
+            let detail = text.detail ?? reminder
+            let spokenChance = probability.map { String(localized: "今後10時間の最大降水確率\($0)パーセント", locale: locale) } ?? chance
+            let label = [text.title, detail, spokenChance].joined(separator: " · ")
+            return (detail, chance, text.title, label)
+        }
         let timing = peak.flatMap { Self.timing(for: $0, window: window, timeZone: weather.timeZone, locale: locale) }
         let headline = advice.headline(during: timing?.clocks)
-        let chance = probability.map { String(localized: "今後10時間の最大降水確率 \($0)%") } ?? String(localized: "今後10時間の最大降水確率は不明")
         let spokenAdvice = peak == nil ? [headline, chance].joined(separator: " · ") : forecast.index.accessibilityText
         let label = [timing?.description, spokenAdvice].compactMap { $0 }.joined(separator: " · ")
         var supportingNote: String? {
@@ -112,16 +124,17 @@ struct QuickRainSummary: View {
     }
 
     private func summary(headline: String, chance: String, note: String?, linked: Bool) -> some View {
-        // 雨や雪では助言とは別にピーク時刻が入る。時刻があるときだけ先頭に出す。
-        let wetPeak = !forecast.kind.isDry && forecast.peak?.firstInterval != forecast.window ? note : nil
+        // 雨の変わり目を優先。時刻が分からないときは従来の傘の案内を使う。
+        let showPeak = !forecast.kind.isDry && forecast.peak?.firstInterval != forecast.window
+        let leadingTime = forecast.rainTiming != nil || showPeak ? note : nil
         let lines = VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: wetPeak ?? headline)
+            Text(verbatim: leadingTime ?? headline)
                 .font(dynamicTypeSize.isAccessibilitySize ? .subheadline.bold() : .headline.bold())
-            if wetPeak != nil {
+            if leadingTime != nil {
                 Text(verbatim: headline).font(.subheadline.weight(.medium))
             }
             Text(verbatim: chance).font(.footnote.weight(.medium).monospacedDigit())
-            if wetPeak == nil, let note { Text(verbatim: note).font(.caption) }
+            if leadingTime == nil, let note { Text(verbatim: note).font(.caption) }
         }
         .multilineTextAlignment(.leading)
         return HStack(spacing: 8) {
@@ -374,6 +387,7 @@ struct UmbrellaIndexView: View {
     static var timeframeText: String { String(localized: "今後10時間の最大降水確率") }
     let probability: Double?
     var kind: WeatherKind?
+    var rainExpected = false
 
     private var validProbability: Double? {
         PrecipitationProbability.valid(probability)
@@ -396,6 +410,7 @@ struct UmbrellaIndexView: View {
     private var judgement: (String, Color) {
         switch UmbrellaAdvice(probability: PrecipitationProbability.displayedInteger(probability), kind: kind) {
         case .precipitation(let message): return (message, Color(red: 0.7, green: 0.86, blue: 1))
+        case .low where rainExpected: return (String(localized: "念のため持って"), Color(red: 1.0, green: 0.82, blue: 0.4))
         case .low: return (String(localized: "不要でしょう"), Color(red: 0.55, green: 0.85, blue: 0.6))
         case .possible: return (String(localized: "念のため持って"), Color(red: 1.0, green: 0.82, blue: 0.4))
         case .unavailable: return (String(localized: "時間別予報が不足しています"), Color.white.opacity(0.8))

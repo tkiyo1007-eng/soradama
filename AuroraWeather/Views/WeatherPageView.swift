@@ -276,12 +276,13 @@ struct WeatherPageView: View {
     }
 
     private func hourlyForecast(_ weather: WeatherBundle, now: Date) -> some View {
+        let live = !viewModel.cachedBundleIDs.contains(place.id) && !(place.isCurrentLocation && viewModel.showsLastKnownLocation)
         let invalidRequest: HourlyForecastCard.FocusRequest? = hourlyFocus.flatMap { request in
-            let target = UmbrellaForecast(weather: weather, now: now).linkedHour(in: weather)
+            let target = UmbrellaForecast(weather: weather, now: now, live: live).linkedHour(in: weather)
             return target == request.date ? nil : request
         }
         return HourlyForecastCard(weather: weather, degrees: viewModel.degrees, now: now,
-                                  focusRequest: invalidRequest == nil ? hourlyFocus : nil)
+                                  focusRequest: invalidRequest == nil ? hourlyFocus : nil, live: live)
             .onChange(of: invalidRequest, initial: true) { _, invalid in
                 // 元の予報に戻っても、以前の選択を復活させない。
                 if let invalid, hourlyFocus == invalid { hourlyFocus = nil }

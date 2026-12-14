@@ -274,6 +274,12 @@ private struct WeatherPresentationQAPreview: View {
         let latePeakQA = updateRainPeak || ProcessInfo.processInfo.arguments.contains("-SoradamaQALateRainPeak")
         let nextMinute = calendar.dateInterval(of: .minute, for: now)!.end
         let rainEnds = nextMinute.timeIntervalSince(now) < 20 ? nextMinute.addingTimeInterval(60) : nextMinute
+        // Keep the peak distinct from both transitions so a tap tests the intended column.
+        let rainChanges = ProcessInfo.processInfo.arguments.contains("-SoradamaQARainChanges")
+        func rainy(_ index: Int) -> Bool {
+            if winterKind == .rain { return (0...2).contains(index) || (6...9).contains(index) }
+            return (2...4).contains(index)
+        }
         let lastHour = winterKind == nil ? 24 : 32
         let hours = (0...lastHour).filter { !(missingHour && $0 == 2) && !(missingFirstHour && $0 == 0) && !(missingLastHour && $0 == 23) }.map { index in
             let date = (rainBoundaryQA ? rainEnds : hour).addingTimeInterval(Double(index) * 3600)
@@ -281,9 +287,12 @@ private struct WeatherPresentationQAPreview: View {
             let temperature = winterKind == nil ? 15 + Double(index % 5) : Double(abs(hourOfDay - 6)) - 4
             // A 2-hour peak starting eight columns offscreen, including on small phones.
             let sampleProbability = latePeakQA ? ([9, 10].contains(index) ? 70.0 : 10.0) : Double(10 + index % 4 * 10)
+            let kind: WeatherKind = rainChanges ? (rainy(index) ? .rain : .cloudy) : (winterKind ?? .partlyCloudy)
+            let peakIndex = winterKind == .rain ? 8 : 4
+            let chance = rainChanges ? (index == peakIndex ? 80.0 : (rainy(index - 1) ? 60 : 10)) : sampleProbability
             return HourForecast(id: index, date: date,
-                         temperature: missingHourlyTemperature && index == 1 ? 1e100 : temperature, kind: winterKind ?? .partlyCloudy,
-                         isDay: isDay, precipitationProbability: missingRain ? nil : (zeroRain ? 0 : (rainBoundaryQA ? (index == 0 ? 80 : 0) : sampleProbability)),
+                         temperature: missingHourlyTemperature && index == 1 ? 1e100 : temperature, kind: kind,
+                         isDay: isDay, precipitationProbability: missingRain ? nil : (zeroRain ? 0 : (rainBoundaryQA ? (index == 0 ? 80 : 0) : chance)),
                          daylightKnown: !(allUnknownDaylight || (unknownDaylight && index == 1)))
         }
         let partialDaily = ProcessInfo.processInfo.arguments.contains("-SoradamaQAPartialDaily")

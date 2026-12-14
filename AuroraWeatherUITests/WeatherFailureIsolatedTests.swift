@@ -6,9 +6,13 @@ private func partlyCloudyQAHeader(language: String) -> String {
 }
 
 @MainActor final class QuickRainSummaryUITests: XCTestCase {
-    func testJumpToRainPeakJapanese() { checkRainPeakJump(language: "ja", maximum: false) }
-    func testJumpToRainPeakJapaneseMaximum() { checkRainPeakJump(language: "ja", maximum: true) }
-    func testJumpToRainPeakEnglishMaximum() { checkRainPeakJump(language: "en", maximum: true) }
+    func testRainStartsJapanese() { checkRainJump(language: "ja", maximum: false, change: .starts) }
+    func testRainStopsAndReturnsJapanese() { checkRainJump(language: "ja", maximum: false, change: .stops) }
+    func testRainStartsEnglishMaximum() { checkRainJump(language: "en", maximum: true, change: .starts) }
+
+    func testJumpToRainPeakJapanese() { checkRainJump(language: "ja", maximum: false) }
+    func testJumpToRainPeakJapaneseMaximum() { checkRainJump(language: "ja", maximum: true) }
+    func testJumpToRainPeakEnglishMaximum() { checkRainJump(language: "en", maximum: true) }
 
     func testVoiceOverOpensRainPeakJapanese() async throws { try await checkVoiceOverPeak(language: "ja") }
     func testVoiceOverOpensRainPeakEnglish() async throws { try await checkVoiceOverPeak(language: "en") }
@@ -111,18 +115,21 @@ private func partlyCloudyQAHeader(language: String) -> String {
         XCTAssertFalse(original.isSelected)
     }
 
-    private func checkRainPeakJump(language: String, maximum: Bool) {
+    private enum RainChange { case starts, stops }
+
+    private func checkRainJump(language: String, maximum: Bool, change: RainChange? = nil) {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQALateRainPeak",
+        app.launchArguments = ["-SoradamaQAPresentation", change == nil ? "-SoradamaQALateRainPeak" : "-SoradamaQARainChanges",
                                "-AppleLanguages", "(\(language))", "-AppleLocale", language == "ja" ? "ja_JP" : "en_US"]
+        if change == .stops { app.launchArguments += ["-SoradamaQAWinterWeather", "rain"] }
         if maximum { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
         defer { app.terminate() }
         let summary = app.buttons["weather.quickRainSummary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 15))
         let header = app.otherElements["weather.header"]
-        XCTAssertEqual(header.label, partlyCloudyQAHeader(language: language))
+        if change != .stops { XCTAssertEqual(header.label, partlyCloudyQAHeader(language: language)) }
         let page = app.scrollViews["weather.content"]
         if maximum {
             let headerShot = XCTAttachment(screenshot: app.screenshot())
@@ -143,14 +150,20 @@ private func partlyCloudyQAHeader(language: String) -> String {
         } else {
             XCTAssertTrue(summary.isHittable, "The umbrella summary should be visible when the app opens")
         }
-        XCTAssertTrue(summary.label.contains("70"), summary.label)
+        XCTAssertTrue(summary.label.contains(change == nil ? "70" : "80"), summary.label)
+        if let change {
+            let onset = language == "ja" ? "ごろから雨" : "Rain starting around"
+            XCTAssertTrue(summary.label.contains(change == .stops ? "ごろから再び雨" : onset), summary.label)
+            XCTAssertTrue(summary.label.contains(language == "ja" ? "ごろにやむ見込み" : "Rain should stop around"), summary.label)
+        }
         let home = XCTAttachment(screenshot: app.screenshot())
         home.name = "umbrella-home-\(language)"
         home.lifetime = .keepAlways
         add(home)
         summary.tap()
-        // The chance stamped at the ninth hour belongs to the eighth column.
-        let column = app.descendants(matching: .any)["weather.hourly.hour.8"].firstMatch
+        // The transition is distinct from the probability peak.
+        let target = change == .starts ? 2 : (change == .stops ? 3 : 8)
+        let column = app.descendants(matching: .any)["weather.hourly.hour.\(target)"].firstMatch
         let scroller = app.scrollViews["weather.hourly.scroll"]
         // All fixed top-bar buttons share this button's vertical bounds.
         let settings = app.buttons[language == "ja" ? "設定" : "Settings"]
@@ -172,7 +185,28 @@ private func partlyCloudyQAHeader(language: String) -> String {
         add(detail)
         XCTAssertEqual(result, .completed,
                        "Selected \(column.frame), hourly scroll \(scroller.frame), page \(page.frame), toolbar bottom \(settings.frame.maxY)")
-        XCTAssertTrue(column.label.contains("70"), column.label)
+        let chance = change == .starts ? "60" : (change == .stops ? "10" : "70")
+        XCTAssertTrue(column.label.contains(chance), column.label)
+        if let change {
+            let marker = change == .stops ? "やみそう" : (language == "ja" ? "降り始め" : "Rain starts")
+            XCTAssertTrue(column.label.contains(marker), column.label)
+            if change == .stops {
+                let later = app.descendants(matching: .any)["weather.hourly.hour.6"].firstMatch
+                // 端に数文字だけ見える状態でも isHittable は true になる。
+                let visible = scroller.frame.intersection(app.frame)
+                if !later.exists || !visible.contains(later.frame) {
+                    let origin = scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+                    origin.press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: -visible.width * 0.28, dy: 0)),
+                                 withVelocity: .slow, thenHoldForDuration: 0.3)
+                }
+                XCTAssertTrue(visible.contains(later.frame), later.debugDescription)
+                XCTAssertTrue(later.label.contains("再び雨"), later.label)
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "rain-again"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
     }
 
     func testVisibilityDetailsCapture() throws { try checkVisibilityDetails(language: "ja", maximum: false) }

@@ -58,8 +58,8 @@ struct CurrentHeaderView: View {
 
     var body: some View {
         let summary = Self.temperatureSummary(placeName: placeName, weather: weather, degrees: degrees, now: now, isCached: isCached)
-        let rain = UmbrellaForecast(weather: weather, now: now)
         let live = !isCached && !(isCurrentLocation && showsLastKnownLocation)
+        let rain = UmbrellaForecast(weather: weather, now: now, live: live)
         let comparison = live ? OrbVoice.highDifference(weather, now: now, units: units).map(OrbVoice.highComparison) : nil
         let voice = live && weather.kind.isDry
             ? OrbVoice.outingTip(for: weather, rain: rain) ?? OrbVoice.line(for: weather, rain: rain)
