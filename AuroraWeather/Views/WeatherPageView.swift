@@ -59,11 +59,12 @@ struct WeatherPageView: View {
                                 : String(localized: "更新して最新の天気を確認してください。"),
                             isLoading: viewModel.loadingIDs.contains(place.id),
                             placeName: place.name,
+                            retryTitle: retryTitle,
                             title: timeMismatch
                                 ? String(localized: "天気の時刻を確認してください")
                                 : expiryTitle
                         ) {
-                            Task { await viewModel.ensureLoaded(place.id, force: true) }
+                            retryWeather()
                         }
                     }
                 }
@@ -85,8 +86,9 @@ struct WeatherPageView: View {
                 if viewModel.needsPrimaryLocation && place.id == viewModel.pages.first?.id {
                     MissingLocationErrorView(message: message, viewModel: viewModel)
                 } else {
-                    ErrorStateView(message: message, isLoading: viewModel.loadingIDs.contains(place.id), placeName: place.name) {
-                        Task { await viewModel.ensureLoaded(place.id, force: true) }
+                    ErrorStateView(message: message, isLoading: viewModel.loadingIDs.contains(place.id),
+                                   placeName: place.name, retryTitle: retryTitle) {
+                        retryWeather()
                     }
                 }
             } else {
@@ -104,6 +106,21 @@ struct WeatherPageView: View {
             clockChangeRevision += 1
             cacheExpiryRevision += 1
             viewModel.refreshCachedDisplay()
+        }
+    }
+
+    private var retryTitle: String {
+        place.isCurrentLocation && viewModel.showsLastKnownLocation
+            ? String(localized: "現在地を再確認") : String(localized: "再試行")
+    }
+
+    private func retryWeather() {
+        Task {
+            if place.isCurrentLocation && viewModel.showsLastKnownLocation {
+                await viewModel.pullToRefresh(place.id)
+            } else {
+                await viewModel.ensureLoaded(place.id, force: true)
+            }
         }
     }
 
@@ -128,6 +145,12 @@ struct WeatherPageView: View {
                             now: context.date,
                             isCached: viewModel.cachedBundleIDs.contains(place.id),
                             showsLastKnownLocation: viewModel.showsLastKnownLocation,
+                            checkingLocation: viewModel.refreshingLocation,
+                            locationCheckedAt: viewModel.locationCheckedAt,
+                            movedAt: viewModel.movedAt,
+                            retryLocation: { Task { await viewModel.pullToRefresh(place.id) } },
+                            rainAlertsPaused: viewModel.rainAlertsEnabled && viewModel.rainPlan.paused,
+                            rainWindow: viewModel.rainWindow(for: place.id, now: context.date),
                             onChoosePlace: onChoosePlace,
                             onOpenRadar: RadarService.isCovered(latitude: place.latitude, longitude: place.longitude)
                                 ? onOpenRadar : nil,
@@ -147,7 +170,7 @@ struct WeatherPageView: View {
                         message: message,
                         isLoading: viewModel.loadingIDs.contains(place.id)
                     ) {
-                        Task { await viewModel.ensureLoaded(place.id, force: true) }
+                        retryWeather()
                     }
                     .padding(.horizontal, 16)
                 }

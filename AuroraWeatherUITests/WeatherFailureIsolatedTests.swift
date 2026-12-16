@@ -910,6 +910,69 @@ private func partlyCloudyQAHeader(language: String) -> String {
         add(shot)
     }
 
+    func testRainAlertWindowAndLocationRetry() throws {
+        try checkRainAlertLocation(maximum: false)
+    }
+
+    func testRainLocationLargestText() throws {
+        try checkRainAlertLocation(maximum: true)
+    }
+
+    private func checkRainAlertLocation(maximum: Bool) throws {
+        continueAfterFailure = false
+        for language in ["ja", "en"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQAForegroundLocation",
+                                   "-SoradamaQARainChanges", "-SoradamaQALaterProbability", "-SoradamaQARainAlerts",
+                                   "-SoradamaQALocationFailure", "-AppleLanguages", "(\(language))",
+                                   "-AppleLocale", language == "ja" ? "ja_JP" : "en_US"]
+            if maximum {
+                app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+            }
+            app.launch()
+            defer { app.terminate() }
+            func capture(_ name: String) {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "\(language)-\(maximum ? "max-" : "")\(name)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            let window = app.staticTexts["weather.rainWindow"]
+            XCTAssertTrue(window.waitForExistence(timeout: 25))
+            XCTAssertTrue(window.label.contains(language == "ja" ? "雨通知の対象" : "Rain alert"), window.label)
+            XCTAssertTrue(window.label.contains("80%"), window.label)
+            capture("rain")
+            let scroll = app.scrollViews["weather.content"]
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+            start.press(forDuration: 0.1, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)))
+            let retry = app.buttons["weather.retryLocation"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 18))
+            XCTAssertFalse(window.exists)
+            XCTAssertTrue(retry.isHittable)
+            capture("paused")
+            retry.tap()
+            let moved = app.buttons.matching(identifier: "weather.choosePlace")
+                .matching(NSPredicate(format: "label CONTAINS %@", "QA Harbor")).firstMatch
+            XCTAssertTrue(moved.waitForExistence(timeout: 20))
+            XCTAssertTrue(moved.label.contains(language == "ja" ? "確認" : "Located"), moved.label)
+            XCTAssertFalse(retry.exists)
+            capture("recovered")
+            try app.performAccessibilityAudit(for: .sufficientElementDescription)
+            // AccessibilityAuditTests と同様、文字切れの警告は最大文字の画像と照合する。
+            var issues: [XCUIAccessibilityAuditIssue] = []
+            try app.performAccessibilityAudit(for: .textClipped) { issue in
+                issues.append(issue)
+                return true
+            }
+            for issue in issues {
+                let element = issue.element
+                print("LOCATION_AUDIT \(issue.detailedDescription) id=\(element?.identifier ?? "") label=\(element?.label ?? "") frame=\(String(describing: element?.frame))")
+            }
+            XCTAssertTrue(moved.isHittable)
+            XCTAssertTrue(app.frame.contains(moved.frame))
+        }
+    }
+
     func testPullToRefreshResolvesVisibleLocation() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -982,7 +1045,7 @@ private func partlyCloudyQAHeader(language: String) -> String {
         let moved = app.buttons.matching(identifier: "weather.choosePlace")
             .matching(NSPredicate(format: "label CONTAINS %@", "QA Harbor")).firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 15))
-        XCTAssertTrue(moved.label.contains("現在地の予報"), moved.label)
+        XCTAssertTrue(moved.label.contains("現在地") && moved.label.contains("確認"), moved.label)
         let summary = app.otherElements["weather.header"].label
         XCTAssertTrue(summary.contains("QA Harbor") && summary.contains("20°"), summary)
     }
@@ -1002,7 +1065,14 @@ private func partlyCloudyQAHeader(language: String) -> String {
             XCTAssertTrue(label.contains(language == "ja" ? "上越市" : "Joetsu"), label)
             let stamp = app.staticTexts["weather.dataTimeStamp"]
             XCTAssertTrue(stamp.isHittable)
-            XCTAssertGreaterThanOrEqual(stamp.frame.minY, place.frame.maxY - 1)
+            // ViewThatFits は幅に余裕があるときだけ地名の右に日時を置く。
+            XCTAssertFalse(stamp.frame.intersects(place.frame))
+            if maximum {
+                XCTAssertGreaterThanOrEqual(stamp.frame.minY, place.frame.maxY - 1)
+            } else {
+                XCTAssertTrue(stamp.frame.minX >= place.frame.maxX || stamp.frame.minY >= place.frame.maxY)
+            }
+            XCTAssertTrue(app.frame.contains(stamp.frame))
             XCTAssertLessThanOrEqual(stamp.frame.maxY, app.frame.maxY)
             let capture = XCTAttachment(screenshot: app.screenshot())
             capture.name = "forecast-location-\(language)"

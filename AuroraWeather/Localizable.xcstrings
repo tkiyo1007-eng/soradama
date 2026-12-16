@@ -1,6 +1,18 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "%@〜%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%1$@–%2$@"}}}},
+    "%@の降水確率は%lld%%": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$lld%% chance of precipitation"}}}},
+    "%@に雨や雪の可能性があります。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain or snow is possible from %@."}}}},
+    "現在地がわからないため、雨通知を一時停止しています。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain alerts are paused until we can confirm your location."}}}},
+    "現在地を確認できませんでした。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "We couldn’t confirm your location."}}}},
+    "現在地を再確認": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check location again"}}}},
+    "雨通知の対象　%@（降水確率%lld%%）": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain alert for %1$@ (%2$lld%% chance)"}}}},
+    "最新の予報に合わせて、通知時刻を変更しました。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The forecast changed, so we moved your rain alert."}}}},
+    "現在地を確認中": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Checking location…"}}}},
+    "現在地 · %@確認": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Located at %@"}}}},
+    "%@の予報に切り替えました": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Now showing the forecast for %@"}}}},
+    "「降り始め」は時間ごとの天気から見込んだ時刻です。雨通知の対象時間とはずれることがあります。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The expected start of rain comes from the hourly weather forecast. Rain alerts use the chance of precipitation, so the times can differ."}}}},
     "レーダー": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Radar"}}}},
     "強い雨": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Heavy rain"}}}},
     "やや強い雨": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Moderately heavy rain"}}}},

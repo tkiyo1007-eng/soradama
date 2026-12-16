@@ -102,6 +102,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("雨の通知は、30分より先、12時間より前に始まる、降水確率50%以上の時間帯の約30分前に届きます。")
                             .accessibilityIdentifier("settings.notification.description")
+                        Text("「降り始め」は時間ごとの天気から見込んだ時刻です。雨通知の対象時間とはずれることがあります。")
                         Text("傘予報は、予報が揃っていれば朝7時に届きます。")
                         Text("連続3日以上の記録が途切れそうな日の夜8時に、リマインドが届きます。")
                         Text("バックグラウンドでも更新を試みますが、時刻は端末の状態に左右されます。ときどきアプリを開いて最新の予報をご確認ください。")

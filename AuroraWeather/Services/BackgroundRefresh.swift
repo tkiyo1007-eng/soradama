@@ -63,7 +63,10 @@ enum BackgroundRefresh {
         let morningEnabled = defaults.bool(forKey: "aurora.morningAlerts")
         guard rainEnabled || morningEnabled else { return true }
 
-        let place = SharedStore.lastPlace()
+        guard let place = SharedStore.lastPlaceIfAvailable() else { return false }
+        let rain = RainAlertPlan.shared
+        if rain.paused && !morningEnabled { return true }
+        let revision = rain.revision
         let bundle: WeatherBundle
         do {
             bundle = try await WeatherService().fetch(
@@ -75,14 +78,14 @@ enum BackgroundRefresh {
         }
         guard !Task.isCancelled else { return false }
         // 取得中にホームが変わった場合、古い地点の予報で通知を入れ替えない。
-        let currentPlace = SharedStore.lastPlace()
-        guard currentPlace.latitude == place.latitude,
+        guard let currentPlace = SharedStore.lastPlaceIfAvailable(),
+              currentPlace.latitude == place.latitude,
               currentPlace.longitude == place.longitude,
               currentPlace.isCurrentLocation == place.isCurrentLocation else { return false }
 
         let notifications = NotificationService()
-        if rainEnabled && defaults.bool(forKey: "aurora.rainAlerts") {
-            notifications.scheduleRainAlert(for: bundle, placeName: currentPlace.name)
+        if rainEnabled && defaults.bool(forKey: "aurora.rainAlerts") && rain.revision == revision {
+            rain.update(bundle, placeName: currentPlace.name)
         }
         if morningEnabled && defaults.bool(forKey: "aurora.morningAlerts") {
             notifications.scheduleMorningUmbrella(for: bundle, placeName: currentPlace.name)

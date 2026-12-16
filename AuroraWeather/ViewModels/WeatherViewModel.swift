@@ -46,7 +46,10 @@ final class WeatherViewModel {
     private var primaryPlace: SavedPlace
     private(set) var showsLastKnownLocation = false
     private var lastLocationAttempt: ContinuousClock.Instant?
-    private var refreshingLocation = false
+    private(set) var refreshingLocation = false
+    private(set) var locationCheckedAt: Date?
+    private(set) var movedAt: Date?
+    let rainPlan: RainAlertPlan
     private var primaryPlaceRevision = UUID()
     private var requestTokens: [String: UUID] = [:]
     private var cacheSaveTask: Task<Void, Never>?
@@ -69,14 +72,11 @@ final class WeatherViewModel {
     private static let streakRemindersKey = "aurora.streakReminders"
 
     init() {
+        rainPlan = .shared
         weatherService = WeatherService()
         cache = WeatherCache()
         updateHomeAlerts = { [notifications] weather, name in
             let defaults = UserDefaults.standard
-            if defaults.bool(forKey: WeatherViewModel.rainAlertsKey) {
-                if let weather { notifications.scheduleRainAlert(for: weather, placeName: name) }
-                else { notifications.cancel() }
-            }
             if defaults.bool(forKey: WeatherViewModel.morningAlertsKey) {
                 if let weather { notifications.scheduleMorningUmbrella(for: weather, placeName: name) }
                 else { notifications.cancelMorningUmbrella() }
@@ -131,6 +131,7 @@ final class WeatherViewModel {
          initialFresh: WeatherBundle? = nil, additionalPlaces: [SavedPlace] = [],
          initialWaiting: OrbWaitingPresentation? = nil,
          updateHomeAlerts: @escaping (WeatherBundle?, String) -> Void = { _, _ in }) {
+        self.rainPlan = RainAlertPlan()
         self.weatherService = service
         self.updateHomeAlerts = updateHomeAlerts
         self.cache = cache
@@ -157,6 +158,12 @@ final class WeatherViewModel {
             bundles[qaPlace.id] = initialFresh
         }
         self.cacheLoadTask = Task { await cache.load() }
+    }
+
+    func qaEnableRainAlerts() {
+        precondition(isolatedWeatherQA)
+        rainAlertsEnabled = true
+        rainPlan.update(recentWeather(for: primaryPlace.id), placeName: primaryPlace.name)
     }
 
     func qaWaitForWeatherCacheSave() async { await cacheSaveTask?.value }
@@ -203,10 +210,17 @@ final class WeatherViewModel {
         // 測位中に選ばれたホームや閲覧先を、後着した現在地で戻さない。
         let revision = primaryPlaceRevision
         let selectionAtStart = selectionID
-        if SharedStore.shouldResolveCurrentLocation(for: preference),
-           let located = try? await resolveCurrentLocation(),
-           primaryPlaceRevision == revision {
-            setPrimaryPlace(located, mode: .currentLocation, select: selectionID == selectionAtStart, automatic: true)
+        if SharedStore.shouldResolveCurrentLocation(for: preference), !refreshingLocation {
+            refreshingLocation = true
+            defer { refreshingLocation = false }
+            let located = try? await resolveCurrentLocation()
+            if primaryPlaceRevision == revision, sharedHomeMatches {
+                if let located, !Task.isCancelled {
+                    setPrimaryPlace(located, mode: .currentLocation, select: selectionID == selectionAtStart, automatic: true)
+                } else {
+                    locationUnavailable()
+                }
+            }
         }
         await ensureLoaded(selectionID, force: true)
 
@@ -230,7 +244,9 @@ final class WeatherViewModel {
         guard !Task.isCancelled, selectionID == id else { return }
         // 測位の間隔と天気の再取得間隔は別。近くの同じ街なら既存の予報を使える。
         let due = lastLocationAttempt.map { $0.duration(to: now) >= .seconds(900) } ?? true
-        if primaryLocationMode == .currentLocation, id == primaryPlace.id {
+        // 移行前の地点は自動測位の対象を広げず、明示的な再確認だけを受け付ける。
+        if primaryPlace.isCurrentLocation, !needsPrimaryLocation, id == primaryPlace.id,
+           primaryLocationMode == .currentLocation || (manual && primaryLocationMode == nil) {
             guard !refreshingLocation else { return }
             if manual || due {
                 refreshingLocation = true
@@ -240,13 +256,32 @@ final class WeatherViewModel {
                 showsLastKnownLocation = true
                 let revision = primaryPlaceRevision
                 let located = try? await resolveCurrentLocation(allowPermissionRequest: false)
-                guard !Task.isCancelled, primaryPlaceRevision == revision, selectionID == id else { return }
+                guard primaryPlaceRevision == revision, sharedHomeMatches else { return }
+                guard !Task.isCancelled, selectionID == id else {
+                    locationUnavailable()
+                    return
+                }
                 if let located {
                     setPrimaryPlace(located, mode: .currentLocation, select: false, automatic: true)
+                } else {
+                    locationUnavailable()
                 }
             }
         }
         await ensureLoaded(id, force: manual)
+    }
+
+    private func locationUnavailable() {
+        guard primaryPlace.isCurrentLocation, sharedHomeMatches else { return }
+        showsLastKnownLocation = true
+        movedAt = nil
+        rainPlan.pause()
+    }
+
+    func rainWindow(for id: String, now: Date) -> RainAlertPlan.Window? {
+        guard rainAlertsEnabled, id == primaryPlace.id, !cachedBundleIDs.contains(id),
+              !showsLastKnownLocation, let window = rainPlan.window, now < window.end else { return nil }
+        return window
     }
 
     private func recentWeather(for id: String, now: Date = .now) -> WeatherBundle? {
@@ -301,6 +336,9 @@ final class WeatherViewModel {
             if id == primaryPlace.id && sharedHomeMatches {
                 let currentPrimary = primaryPlace
                 updateHomeAlerts(bundle, currentPrimary.name)
+                if rainAlertsEnabled && !showsLastKnownLocation {
+                    rainPlan.update(bundle, placeName: currentPrimary.name)
+                }
                 #if DEBUG
                 if isolatedWeatherQA { return }
                 #endif
@@ -437,7 +475,7 @@ final class WeatherViewModel {
             },
             reportError: { error in
                 guard self.primaryPlaceRevision == revision else { return }
-                if self.primaryPlace.isCurrentLocation { self.showsLastKnownLocation = true }
+                self.locationUnavailable()
                 self.locationSelectionError = error.soradamaMessage
             }
         )
@@ -485,6 +523,7 @@ final class WeatherViewModel {
             requestTokens[primaryPlace.id] = nil
             loadingIDs.remove(primaryPlace.id)
         }
+        let hadLocation = !needsPrimaryLocation
         if needsPrimaryLocation || (primaryPlace.isCurrentLocation && homeChanged) {
             // 現在地はどの街でも同じID。固定都市に切り替える時点で旧地点分を手放し、
             // 戻った先が圏外なら座標照合を通った共有キャッシュだけを使う。
@@ -495,14 +534,22 @@ final class WeatherViewModel {
             orbWaiting = nil
             lastOrbEvent = nil
         }
+        let resuming = rainPlan.paused
+        rainPlan.confirmLocation()
+        locationCheckedAt = place.isCurrentLocation ? Date() : nil
+        movedAt = automatic && primaryPlace.isCurrentLocation && hadLocation && homeChanged ? locationCheckedAt : nil
         showsLastKnownLocation = false
         primaryPlace = place
         primaryLocationMode = mode
-        if homeChanged {
+        if homeChanged || resuming {
             // 閲覧したばかりの都市は再取得が省略される。新しい予報がなければ
             // 旧ホームの予約だけを取り消し、次の取得成功時に予約し直す。
             let recent = cachedBundleIDs.contains(place.id) ? nil : recentWeather(for: place.id)
-            updateHomeAlerts(recent, place.name)
+            if homeChanged { updateHomeAlerts(recent, place.name) }
+            if rainAlertsEnabled {
+                rainPlan.cancel()
+                if let recent { rainPlan.update(recent, placeName: place.name) }
+            }
         }
         #if DEBUG
         if isolatedWeatherQA {
@@ -610,14 +657,15 @@ final class WeatherViewModel {
         if enabled {
             let granted = await notifications.requestAuthorization()
             rainAlertsEnabled = granted
-            if granted, let bundle = bundles[primaryPlace.id] {
-                notifications.scheduleRainAlert(for: bundle, placeName: primaryPlace.name)
+            UserDefaults.standard.set(granted, forKey: Self.rainAlertsKey)
+            if granted, sharedHomeMatches, !showsLastKnownLocation, !cachedBundleIDs.contains(primaryPlace.id) {
+                rainPlan.update(recentWeather(for: primaryPlace.id), placeName: primaryPlace.name)
             }
         } else {
             rainAlertsEnabled = false
-            notifications.cancel()
+            UserDefaults.standard.set(false, forKey: Self.rainAlertsKey)
+            rainPlan.cancel()
         }
-        UserDefaults.standard.set(rainAlertsEnabled, forKey: Self.rainAlertsKey)
     }
 
     func setMorningAlerts(_ enabled: Bool) async {

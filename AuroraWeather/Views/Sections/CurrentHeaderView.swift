@@ -19,6 +19,14 @@ struct CurrentHeaderView: View {
     var isCached = false
 
     var showsLastKnownLocation = false
+    @State private var recentMove: Date?
+    @State private var recentChange: Date?
+    var checkingLocation = false
+    var locationCheckedAt: Date?
+    var movedAt: Date?
+    var retryLocation: (() -> Void)?
+    var rainAlertsPaused = false
+    var rainWindow: RainAlertPlan.Window?
     var onChoosePlace: (() -> Void)?
     var onOpenRadar: (() -> Void)?
     var onShowHour: ((Date) -> Void)?
@@ -94,6 +102,25 @@ struct CurrentHeaderView: View {
                     }
                 }
 
+                if isCurrentLocation, showsLastKnownLocation, !checkingLocation, let retryLocation {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rainAlertsPaused
+                             ? LocalizedStringKey("現在地がわからないため、雨通知を一時停止しています。")
+                             : "現在地を確認できませんでした。")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(action: retryLocation) {
+                            Label("現在地を再確認", systemImage: "location")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .background(inset, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("weather.retryLocation")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(ink)
+                }
                 if isCached {
                     Text(isCurrentLocation ? LocalizedStringKey("この地点周辺の保存済みの天気") : "保存済みの天気")
                         .font(.caption.weight(.semibold))
@@ -105,6 +132,12 @@ struct CurrentHeaderView: View {
                         .background(weather.isDay ? DaylightPalette.sky : .black.opacity(0.48), in: Capsule())
                 }
                 if isCached || textSize.isAccessibilitySize { stamp }
+                if isCurrentLocation, !showsLastKnownLocation, let movedAt, recentMove == movedAt {
+                    Text("\(placeName)の予報に切り替えました")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 ZStack(alignment: .leading) {
                     // 展開時: 大きな気温
@@ -167,12 +200,32 @@ struct CurrentHeaderView: View {
                 .accessibilityIdentifier("weather.header")
                 rainPanel(rain, tint: weather.isDay ? inset : nil)
                     .padding(.top, 1)
+                if live, let rainWindow {
+                    let range = rainWindow.range(relativeTo: now)
+                    Label {
+                        Text("雨通知の対象　\(range)（降水確率\(rainWindow.probability)%）")
+                    } icon: {
+                        Image(systemName: "bell")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("weather.rainWindow")
+                    if let changedAt = rainWindow.changedAt, recentChange == changedAt {
+                        Text("最新の予報に合わせて、通知時刻を変更しました。")
+                            .font(.footnote.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(ink)
+                    }
+                }
                 overnightLow
             }
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 14)
             .padding(.bottom, 12)
+            .task(id: movedAt) { await showBriefly(movedAt, in: $recentMove) }
+            .task(id: rainWindow?.changedAt) { await showBriefly(rainWindow?.changedAt, in: $recentChange) }
 
             Group {
                 if let dayScene {
@@ -353,9 +406,27 @@ struct CurrentHeaderView: View {
         }
     }
 
+    // ページに戻ったとき、以前の案内をもう一度表示しない。
+    private func showBriefly(_ date: Date?, in state: Binding<Date?>) async {
+        guard let date else { state.wrappedValue = nil; return }
+        let remaining = 8 + date.timeIntervalSinceNow
+        guard remaining > 0, remaining <= 8 else { state.wrappedValue = nil; return }
+        state.wrappedValue = date
+        do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+        if state.wrappedValue == date { state.wrappedValue = nil }
+    }
+
     private var placeCaption: LocalizedStringKey {
         guard isCurrentLocation else { return "都市の予報" }
-        return showsLastKnownLocation ? "前回確認した地点" : "現在地の予報"
+        if checkingLocation { return "現在地を確認中" }
+        if showsLastKnownLocation { return "前回確認した地点" }
+        guard let checked = locationCheckedAt, checked <= Date() else { return "現在地の予報" }
+        let zone = weather.timeZone
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let clock = checked.timeLabel(in: zone)
+        let time = calendar.isDate(checked, inSameDayAs: now) ? clock : "\(checked.monthDayLabel(in: zone)) \(clock)"
+        return "現在地 · \(time)確認"
     }
 
     private var placeLabel: some View {

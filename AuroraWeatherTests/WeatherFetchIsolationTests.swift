@@ -832,15 +832,77 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         model.qaResolveLocation = { destination }
         await model.refreshAfterBackground()
         #expect(model.pages.first == destination)
+        #expect(model.movedAt != nil && model.movedAt == model.locationCheckedAt)
         #expect(model.currentBundle?.temperature == 20)
         await model.qaWaitForWeatherCacheSave()
     }
 
-    private func savedBundle(date: Date = Date().addingTimeInterval(-1800)) -> WeatherBundle {
+    @Test("通知の時間変更と、通知時刻を過ぎた自然な繰り上がりを区別する")
+    @MainActor func rainPlanUsesTheScheduledInterval() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let plan = RainAlertPlan()
+        func weather(_ offset: Double) -> WeatherBundle {
+            savedBundle(date: now, hours: [HourForecast(id: 0, date: now.addingTimeInterval(offset + 3600),
+                                                       temperature: 19, kind: .clear, isDay: true,
+                                                       precipitationProbability: 65)])
+        }
+        plan.update(weather(3600), placeName: "A", now: now)
+        let first = try #require(plan.window)
+        #expect(first.start == now.addingTimeInterval(3600))
+        #expect(first.end == now.addingTimeInterval(7200))
+        #expect(first.probability == 65 && first.changedAt == nil)
+        plan.update(weather(7200), placeName: "A", now: now)
+        #expect(plan.window?.changedAt == now)
+        plan.update(weather(10800), placeName: "A", now: now.addingTimeInterval(5400))
+        #expect(plan.window?.changedAt == nil)
+        plan.update(savedBundle(date: now), placeName: "A", now: now)
+        #expect(plan.window == nil)
+    }
+
+    @Test("前回地点の雨通知を一時停止し、同じ街の再確認では取得済み予報で再開する")
+    @MainActor func failedLocationBlocksBackgroundRainAndRecovers() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SyntheticWeatherProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); SyntheticWeatherProtocol.reset(); try? FileManager.default.removeItem(at: file) }
+        SyntheticWeatherProtocol.reset()
+        let home = SavedPlace(name: "Home", detail: "", latitude: 0, longitude: 0, isCurrentLocation: true)
+        let city = SavedPlace(name: "Away", detail: "", latitude: 2, longitude: 2)
+        let now = Date()
+        let weather = savedBundle(date: now, hours: [HourForecast(id: 0, date: now.addingTimeInterval(7200),
+                                                               temperature: 19, kind: .clear, isDay: true,
+                                                               precipitationProbability: 65)])
+        let model = WeatherViewModel(qaPlace: home, service: WeatherService(session: session),
+                                     cache: WeatherCache(fileURL: file), initialFresh: weather, additionalPlaces: [city])
+        model.qaEnableRainAlerts()
+        #expect(model.rainWindow(for: home.id, now: now)?.probability == 65)
+        #expect(model.rainWindow(for: city.id, now: now) == nil)
+        let start = ContinuousClock.now
+        model.qaResolveLocation = { [weak model] in
+            #expect(model?.refreshingLocation == true)
+            throw LocationError.unavailable
+        }
+        await model.refreshAfterBackground(now: start)
+        #expect(model.rainAlertsEnabled && model.rainPlan.paused)
+        #expect(model.locationCheckedAt == nil && !model.refreshingLocation)
+        model.rainPlan.update(weather, placeName: home.name)
+        #expect(model.rainPlan.window == nil)
+        model.qaResolveLocation = { home }
+        await model.refreshAfterBackground(now: start.advanced(by: .seconds(900)))
+        #expect(model.locationCheckedAt != nil && model.movedAt == nil)
+        #expect(!model.rainPlan.paused && model.rainWindow(for: home.id, now: now)?.probability == 65)
+        #expect(model.rainWindow(for: home.id, now: now.addingTimeInterval(7200)) == nil)
+        #expect(SyntheticWeatherProtocol.requestCount() == 0)
+        model.qaSetPrimaryPlace(city)
+        #expect(model.rainPlan.window == nil && model.locationCheckedAt == nil)
+    }
+
+    private func savedBundle(date: Date = Date().addingTimeInterval(-1800), hours: [HourForecast] = []) -> WeatherBundle {
         return WeatherBundle(fetchedAt: date, timeZoneID: "UTC", temperature: 12,
                              apparentTemperature: 11, kind: .cloudy, isDay: true,
                              humidity: 50, windSpeed: 3, windDirection: 180, pressure: 1013,
                              uvIndex: nil, visibility: nil, sunrise: date,
-                             sunset: date.addingTimeInterval(43_200), hours: [], days: [])
+                             sunset: date.addingTimeInterval(43_200), hours: hours, days: [])
     }
 }

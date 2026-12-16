@@ -289,7 +289,8 @@ private struct WeatherPresentationQAPreview: View {
             let sampleProbability = latePeakQA ? ([9, 10].contains(index) ? 70.0 : 10.0) : Double(10 + index % 4 * 10)
             let kind: WeatherKind = rainChanges ? (rainy(index) ? .rain : .cloudy) : (winterKind ?? .partlyCloudy)
             let peakIndex = winterKind == .rain ? 8 : 4
-            let chance = rainChanges ? (index == peakIndex ? 80.0 : (rainy(index - 1) ? 60 : 10)) : sampleProbability
+            let delayed = ProcessInfo.processInfo.arguments.contains("-SoradamaQALaterProbability")
+            let chance = delayed && index == 3 ? 40.0 : rainChanges ? (index == peakIndex ? 80.0 : (rainy(index - 1) ? 60 : 10)) : sampleProbability
             return HourForecast(id: index, date: date,
                          temperature: missingHourlyTemperature && index == 1 ? 1e100 : temperature, kind: kind,
                          isDay: isDay, precipitationProbability: missingRain ? nil : (zeroRain ? 0 : (rainBoundaryQA ? (index == 0 ? 80 : 0) : chance)),
@@ -356,9 +357,18 @@ private struct WeatherPresentationQAPreview: View {
         configuration.protocolClasses = moving ? [WeatherRecoveryQAProtocol.self] : [WeatherPresentationBlockedProtocol.self]
         let service = WeatherService(session: URLSession(configuration: configuration))
         let model = WeatherViewModel(qaPlace: place, service: service, cache: cache, initialFresh: weather, initialWaiting: waiting)
+        if ProcessInfo.processInfo.arguments.contains("-SoradamaQARainAlerts") {
+            model.qaEnableRainAlerts()
+        }
         if moving {
+            var failOnce = ProcessInfo.processInfo.arguments.contains("-SoradamaQALocationFailure")
             model.qaResolveLocation = {
-                SavedPlace(name: "QA Harbor", detail: "", latitude: place.latitude + 0.01,
+                if failOnce {
+                    failOnce = false
+                    try await Task.sleep(for: .seconds(1))
+                    throw LocationError.unavailable
+                }
+                return SavedPlace(name: "QA Harbor", detail: "", latitude: place.latitude + 0.01,
                            longitude: place.longitude, isCurrentLocation: true)
             }
         }

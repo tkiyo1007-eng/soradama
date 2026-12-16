@@ -1,7 +1,82 @@
 import Foundation
 import UserNotifications
+import Observation
 
-/// 雨の降り始めをローカル通知で知らせるサービス。
+/// 通知とホームで同じ予報区間を使う。保存するのは測位失敗による停止状態だけ。
+@MainActor @Observable
+final class RainAlertPlan {
+    static let shared = RainAlertPlan(defaults: .standard)
+    private static let pauseKey = "aurora.rainPausedForLocation"
+    private let defaults: UserDefaults?
+    private(set) var paused: Bool
+    private(set) var window: Window?
+    private(set) var revision = UUID()
+
+    struct Window: Equatable {
+        let start: Date
+        let end: Date
+        let probability: Int
+        let zone: TimeZone
+        let changedAt: Date?
+
+        func range(relativeTo now: Date) -> String {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            func label(_ date: Date, relativeTo reference: Date) -> String {
+                let clock = date.timeLabel(in: zone)
+                let offset = ForecastTimeLabels.repeatedTimeOffset(date, among: [start, end], in: zone)
+                let time = offset.map { "\(clock) (\($0))" } ?? clock
+                return calendar.isDate(date, inSameDayAs: reference) ? time : "\(date.monthDayLabel(in: zone)) \(time)"
+            }
+            return String(localized: "\(label(start, relativeTo: now))〜\(label(end, relativeTo: start))")
+        }
+    }
+
+    // Isolated previews and tests use nil and never access the notification center.
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        paused = defaults?.bool(forKey: Self.pauseKey) ?? false
+    }
+
+    func pause() {
+        paused = true
+        defaults?.set(true, forKey: Self.pauseKey)
+        cancel()
+    }
+
+    func confirmLocation() {
+        guard paused else { return }
+        paused = false
+        defaults?.removeObject(forKey: Self.pauseKey)
+        revision = UUID()
+    }
+
+    func cancel() {
+        revision = UUID()
+        window = nil
+        if defaults != nil { NotificationService().cancel() }
+    }
+
+    func update(_ weather: WeatherBundle?, placeName: String, now: Date = .now) {
+        // 別のウインドウで通知がオフになった場合も再予約しない。
+        guard !paused, defaults?.bool(forKey: "aurora.rainAlerts") != false else { return }
+        guard let weather, let candidate = NotificationService.rainCandidate(hours: weather.hours, now: now) else {
+            cancel()
+            return
+        }
+        // 通知時刻を過ぎて次の時間帯に進んだだけなら「予報が変わった」と表示しない。
+        let changed = window.map { $0.start > now.addingTimeInterval(1800) && $0.start != candidate.start } ?? false
+        let next = Window(start: candidate.start, end: candidate.hour.date,
+                          probability: Int(candidate.probability), zone: weather.timeZone,
+                          changedAt: changed ? now : nil)
+        revision = UUID()
+        window = next
+        if defaults != nil { NotificationService().scheduleRainAlert(next, placeName: placeName) }
+    }
+}
+
+
+/// 降水確率が高い時間帯をローカル通知で知らせるサービス。
 /// アプリが天気を取得したタイミングで、12時間以内の降水を検出して予約する。
 struct NotificationService {
     static let rainAlertID = "soradama.rainAlert"
@@ -36,22 +111,18 @@ struct NotificationService {
     /// 気象庁モデル、降水確率が補完用のグローバルモデルという別ソースから来るため、
     /// 両方が同時に「雨」を示すことを要求すると、モデル間の見解の差で条件を満たせず
     /// 通知が飛ばないことがある(傘指数と同じ原因の不具合)。
-    func scheduleRainAlert(for weather: WeatherBundle, placeName: String) {
+    func scheduleRainAlert(_ window: RainAlertPlan.Window, placeName: String) {
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [Self.rainAlertID])
-
         let now = Date()
-        guard let candidate = Self.rainCandidate(hours: weather.hours, now: now) else { return }
-        let rainHour = candidate.hour
-
-        let fireDate = candidate.start.addingTimeInterval(-30 * 60)
-        guard fireDate > now else { return }
+        let fireDate = window.start.addingTimeInterval(-30 * 60)
+        guard fireDate > now else {
+            cancel()
+            return
+        }
 
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "☔️ まもなく降水の可能性")
-        let startLabel = candidate.start.timeLabel(in: weather.timeZone)
-        let endLabel = rainHour.date.timeLabel(in: weather.timeZone)
-        content.body = String(localized: "\(placeName)では\(startLabel)〜\(endLabel)の降水確率は\(Int(candidate.probability))%です。")
+        content.title = String(localized: "\(placeName)の降水確率は\(window.probability)%")
+        content.body = String(localized: "\(window.range(relativeTo: fireDate))に雨や雪の可能性があります。")
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(
