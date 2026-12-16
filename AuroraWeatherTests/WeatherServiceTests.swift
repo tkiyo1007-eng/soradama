@@ -37,6 +37,7 @@ struct WeatherServiceTests {
             #expect(!weather.hours.isEmpty && !weather.days.isEmpty)
             let hasRainProbability = weather.hours.contains { PrecipitationProbability.valid($0.precipitationProbability) != nil }
             #expect(hasRainProbability)
+            #expect(!HourForecast.amountsByStart(weather.hours).isEmpty)
             let validDays = weather.days.allSatisfy { $0.hasValidTemperatureRange }
             #expect(validDays)
             #expect(WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: .now))
@@ -159,7 +160,7 @@ struct WeatherServiceTests {
         let json = """
         {"latitude":40,"longitude":-74,"timezone":"America/New_York",
          "current":{"time":\(times[0]),"temperature_2m":12,"relative_humidity_2m":50,"apparent_temperature":12,"is_day":0,"precipitation":0,"weather_code":0,"wind_speed_10m":3,"wind_direction_10m":0,"pressure_msl":1013},
-         "hourly":{"time":\(times),"temperature_2m":[12,13],"weather_code":[0,3]},
+         "hourly":{"time":\(times),"temperature_2m":[12,13],"weather_code":[0,3],"precipitation":[0.5,12.3]},
          "daily":{"time":[],"weather_code":[],"temperature_2m_max":[],"temperature_2m_min":[],"sunrise":[],"sunset":[]}}
         """
         let primary = try JSONDecoder().decode(ForecastResponse.self, from: Data(json.utf8))
@@ -168,6 +169,8 @@ struct WeatherServiceTests {
         #expect(bundle.hours.map(\.date) == [first, second])
         #expect(bundle.hours.map(\.temperature) == [12, 13])
         #expect(bundle.hours.map(\.precipitationProbability) == [30, 70])
+        #expect(HourForecast.amountsByStart(bundle.hours)[first] == 12.3)
+        #expect(HourForecast.amountsByStart(bundle.hours)[second] == nil)
         #expect(ForecastTimeLabels.time(first, in: bundle.timeZone) == ForecastTimeLabels.time(second, in: bundle.timeZone))
         #expect(ForecastTimeLabels.repeatedTimeOffset(first, among: bundle.hours.map(\.date), in: bundle.timeZone) == "UTC-4")
         #expect(ForecastTimeLabels.repeatedTimeOffset(second, among: bundle.hours.map(\.date), in: bundle.timeZone) == "UTC-5")

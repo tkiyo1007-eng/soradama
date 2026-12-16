@@ -6,6 +6,32 @@ private func partlyCloudyQAHeader(language: String) -> String {
 }
 
 @MainActor final class QuickRainSummaryUITests: XCTestCase {
+    func testQuickRadar() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQARainChanges",
+                               "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launch()
+        defer { app.terminate() }
+        let button = app.buttons["weather.quickRadar"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20) && button.isHittable)
+        button.tap()
+        XCTAssertTrue(app.maps.firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 50))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "quick-radar"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testNoQuickRadarOutsideCoverage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQARadarOutsideCoverage", "-SoradamaQARainChanges"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["weather.quickRainSummary"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["weather.quickRadar"].exists)
+    }
+
     func testRainStartsJapanese() { checkRainJump(language: "ja", maximum: false, change: .starts) }
     func testRainStopsAndReturnsJapanese() { checkRainJump(language: "ja", maximum: false, change: .stops) }
     func testRainStartsEnglishMaximum() { checkRainJump(language: "en", maximum: true, change: .starts) }
@@ -152,6 +178,8 @@ private func partlyCloudyQAHeader(language: String) -> String {
         }
         XCTAssertTrue(summary.label.contains(change == nil ? "70" : "80"), summary.label)
         if let change {
+            XCTAssertTrue(summary.label.contains(language == "ja" ? "強い雨" : "Heavy rain"), summary.label)
+            XCTAssertTrue(summary.label.contains("21 mm"), summary.label)
             let onset = language == "ja" ? "ごろから雨" : "Rain starting around"
             XCTAssertTrue(summary.label.contains(change == .stops ? "ごろから再び雨" : onset), summary.label)
             XCTAssertTrue(summary.label.contains(language == "ja" ? "ごろにやむ見込み" : "Rain should stop around"), summary.label)
@@ -188,6 +216,7 @@ private func partlyCloudyQAHeader(language: String) -> String {
         let chance = change == .starts ? "60" : (change == .stops ? "10" : "70")
         XCTAssertTrue(column.label.contains(chance), column.label)
         if let change {
+            if change == .starts { XCTAssertTrue(column.label.contains("1.5"), column.label) }
             let marker = change == .stops ? "やみそう" : (language == "ja" ? "降り始め" : "Rain starts")
             XCTAssertTrue(column.label.contains(marker), column.label)
             if change == .stops {

@@ -92,7 +92,8 @@ struct WeatherService {
             .init(name: "latitude", value: String(latitude)),
             .init(name: "longitude", value: String(longitude)),
             .init(name: "current", value: "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,wind_direction_10m,pressure_msl,uv_index"),
-            .init(name: "hourly", value: "temperature_2m,weather_code,precipitation_probability,uv_index,visibility"),
+            .init(name: "hourly", value: "temperature_2m,weather_code,precipitation_probability,uv_index,visibility,precipitation"),
+            .init(name: "precipitation_unit", value: "mm"),
             .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max"),
             .init(name: "timezone", value: "auto"),
             .init(name: "timeformat", value: "unixtime"),
@@ -213,7 +214,8 @@ struct WeatherService {
                 to: primary.hourly.time
             ),
             uvIndex: aligned(supplement.hourly.uvIndex, times: supplement.hourly.time, to: primary.hourly.time),
-            visibility: aligned(supplement.hourly.visibility, times: supplement.hourly.time, to: primary.hourly.time)
+            visibility: aligned(supplement.hourly.visibility, times: supplement.hourly.time, to: primary.hourly.time),
+            precipitation: primary.hourly.precipitation
         )
         let daily = ForecastResponse.Daily(
             time: primary.daily.time,
@@ -306,7 +308,8 @@ struct WeatherService {
                 kind: kind,
                 isDay: daylight ?? false,
                 precipitationProbability: probability ?? nil,
-                daylightKnown: daylight != nil
+                daylightKnown: daylight != nil,
+                precipitationMM: hourly.precipitation.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             )
             if forDisplay {
                 hours.append(hour)

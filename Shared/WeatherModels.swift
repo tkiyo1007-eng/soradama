@@ -51,6 +51,7 @@ struct ForecastResponse: Decodable {
         let precipitationProbability: [Double?]?
         let uvIndex: [Double?]?
         let visibility: [Double?]?
+        var precipitation: [Double?]?
 
         enum CodingKeys: String, CodingKey {
             case time
@@ -58,7 +59,7 @@ struct ForecastResponse: Decodable {
             case weatherCode = "weather_code"
             case precipitationProbability = "precipitation_probability"
             case uvIndex = "uv_index"
-            case visibility
+            case visibility, precipitation
         }
     }
 
@@ -159,11 +160,13 @@ struct HourForecast: Identifiable, Codable {
     let kind: WeatherKind
     let isDay: Bool
     let precipitationProbability: Double?
+    /// Total precipitation in mm over the hour ending at date. Older snapshots have no value.
+    let precipitationMM: Double?
     /// nil in older caches: their day/night value cannot be verified.
     let daylightKnown: Bool?
 
     init(id: Int, date: Date, temperature: Double, kind: WeatherKind, isDay: Bool,
-         precipitationProbability: Double?, daylightKnown: Bool? = true) {
+         precipitationProbability: Double?, daylightKnown: Bool? = true, precipitationMM: Double? = nil) {
         self.id = id
         self.date = date
         self.temperature = temperature
@@ -171,6 +174,21 @@ struct HourForecast: Identifiable, Codable {
         self.isDay = isDay
         self.precipitationProbability = precipitationProbability
         self.daylightKnown = daylightKnown
+        self.precipitationMM = Self.validAmount(precipitationMM)
+    }
+
+    private static func validAmount(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value >= 0, Int(exactly: value.rounded()) != nil else { return nil }
+        return value
+    }
+
+    /// Display columns are labelled by the start, not the end, of the interval.
+    static func amountsByStart(_ hours: [HourForecast]) -> [Date: Double] {
+        var amounts: [Date: Double] = [:]
+        for hour in orderedUnique(hours) {
+            amounts[hour.date.addingTimeInterval(-3600)] = validAmount(hour.precipitationMM)
+        }
+        return amounts
     }
 
     var hasKnownDaylight: Bool { daylightKnown == true }

@@ -7,6 +7,7 @@ struct HourlyForecastCard: View {
     var now: Date = .now
     var focusRequest: FocusRequest? = nil
     var live = true
+    @Environment(\.locale) private var locale
     @AccessibilityFocusState(for: .voiceOver) private var focusedHour: Date?
 
     enum ScrollTarget { case columns }
@@ -131,6 +132,8 @@ struct HourlyForecastCard: View {
         let displayedHours = candidateHours.filter(\.hasKnownDaylight)
         let currentHourIndex = Self.currentHourIndex(in: displayedHours, now: now, calendar: calendar)
         let markers = rainMarkers(through: displayedHours.last?.date)
+        let amounts = HourForecast.amountsByStart(weather.hours)
+        let showAmounts = displayedHours.contains { amounts[$0.date] != nil }
         let allDates = weather.hours.map(\.date)
         let offsets = displayedHours.map { ForecastTimeLabels.repeatedTimeOffset($0.date, among: allDates, in: weather.timeZone) }
         let hasRepeatedTime = offsets.contains { $0 != nil }
@@ -162,9 +165,10 @@ struct HourlyForecastCard: View {
                             ForEach(Array(displayedHours.enumerated()), id: \.element.date) { index, hour in
                                 let isNow = index == currentHourIndex
                                 let marker = markers[hour.date]
+                                let amount = amounts[hour.date]
                                 let offset = offsets[index]
                                 let probability = PrecipitationProbability.starting(at: hour.date, in: weather.hours)
-                                VStack(spacing: 8) {
+                                VStack(spacing: showAmounts ? 4 : 8) {
                                     // 非表示の列も同じ高さを確保し、時刻と気温の位置を揃える。
                                     Text(verbatim: hour.date.monthDayLabel(in: weather.timeZone))
                                         .font(.caption.weight(.semibold))
@@ -192,6 +196,15 @@ struct HourlyForecastCard: View {
                                         Text(verbatim: Self.precipitationText(probability))
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(Color(red: 0.68, green: 0.92, blue: 1.0))
+                                    }
+
+                                    if showAmounts {
+                                        Text(verbatim: RainStrength.amountText(amount, locale: locale))
+                                            .font(.caption2.weight((amount ?? 0) >= 10 ? .bold : .medium))
+                                            .foregroundStyle((amount ?? 0) > 0
+                                                ? Color(red: 0.68, green: 0.92, blue: 1)
+                                                : .white.opacity(0.75))
+                                            .fixedSize()
                                     }
 
                                     Text(degrees(hour.temperature))
@@ -224,7 +237,7 @@ struct HourlyForecastCard: View {
                                     }
                                 }
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(accessibilityText(isCurrentHour: isNow, hour: hour, probability: probability, offset: offset, marker: marker))
+                                .accessibilityLabel(accessibilityText(isCurrentHour: isNow, hour: hour, probability: probability, offset: offset, marker: marker, showAmounts: showAmounts, amount: amount))
                                 .accessibilityAddTraits(focusRequest?.date == hour.date ? .isSelected : [])
                                 .accessibilityFocused($focusedHour, equals: hour.date)
                                 .accessibilityIdentifier("weather.hourly.hour.\(hour.id)")
@@ -244,11 +257,19 @@ struct HourlyForecastCard: View {
             }
 
             if !displayedHours.isEmpty {
-                Text(Self.forecastExplanation)
+                Text(showAmounts
+                     ? String(localized: "気温・天気は各時刻、降水確率と降水量はその時刻から1時間の予報です。「今」は現在の時間帯を示します。")
+                     : Self.forecastExplanation)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("weather.hourly.forecastExplanation")
+            }
+
+            if showAmounts && displayedHours.contains(where: { amounts[$0.date] == nil }) {
+                Text("— 降水量の情報なし")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.8))
             }
 
             if displayedHours.contains(where: { degrees($0.temperature) == "--°" }) {
@@ -268,7 +289,8 @@ struct HourlyForecastCard: View {
         }
     }
 
-    private func accessibilityText(isCurrentHour: Bool, hour: HourForecast, probability: Double?, offset: String?, marker: RainTiming.Change?) -> String {
+    private func accessibilityText(isCurrentHour: Bool, hour: HourForecast, probability: Double?, offset: String?, marker: RainTiming.Change?,
+                                   showAmounts: Bool, amount: Double?) -> String {
         // 連結で組み立てると翻訳対象として抽出されないため、補間を含むキーにまとめる
         let timeLabel = Self.accessibilityTimeLabel(
             isCurrentHour: isCurrentHour,
@@ -283,6 +305,11 @@ struct HourlyForecastCard: View {
         } else {
             base = String(localized: "\(timeLabel)、\(hour.kind.label)、\(temperature)")
         }
-        return Self.precipitationAccessibilityText(base: base, probability: probability)
+        let chance = Self.precipitationAccessibilityText(base: base, probability: probability)
+        guard showAmounts else { return chance }
+        guard let amount else { return String(localized: "\(chance)、降水量は情報なし") }
+        if amount > 0 && amount < 0.1 { return String(localized: "\(chance)、降水量は0.1ミリ未満") }
+        let number = amount.formatted(.number.precision(.fractionLength(0...2)).locale(locale))
+        return String(localized: "\(chance)、降水量は\(number)ミリ")
     }
 }

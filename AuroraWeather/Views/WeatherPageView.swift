@@ -129,6 +129,8 @@ struct WeatherPageView: View {
                             isCached: viewModel.cachedBundleIDs.contains(place.id),
                             showsLastKnownLocation: viewModel.showsLastKnownLocation,
                             onChoosePlace: onChoosePlace,
+                            onOpenRadar: RadarService.isCovered(latitude: place.latitude, longitude: place.longitude)
+                                ? onOpenRadar : nil,
                             onShowHour: { date in
                                 hourlyFocus = .init(date: date)
                                 reader.scrollTo(HourlyForecastCard.ScrollTarget.columns, anchor: .center)

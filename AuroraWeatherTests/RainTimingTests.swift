@@ -9,7 +9,7 @@ struct RainTimingTests {
 
     private func forecast(_ current: WeatherKind, _ sequence: [WeatherKind], missing: Int? = nil,
                           duplicate: Int? = nil, hidden: Int? = nil, probability: Double? = 10,
-                          start: Date? = nil, zone: String = "Asia/Tokyo") -> WeatherBundle {
+                          amounts: [Int: Double] = [:], start: Date? = nil, zone: String = "Asia/Tokyo") -> WeatherBundle {
         let base = start ?? hour
         var hours = [HourForecast]()
         for i in 0...12 where i != missing {
@@ -17,7 +17,7 @@ struct RainTimingTests {
             let value = HourForecast(id: i, date: base.addingTimeInterval(Double(i) * 3600),
                                      temperature: 15, kind: kind, isDay: false,
                                      precipitationProbability: i == 4 && probability == 10 ? 80 : probability,
-                                     daylightKnown: i != hidden)
+                                     daylightKnown: i != hidden, precipitationMM: amounts[i])
             hours.append(value)
             if i == duplicate { hours.append(value) }
         }
@@ -135,5 +135,49 @@ struct RainTimingTests {
         }
         let cached = HourlyForecastCard(weather: forecast(.clear, kinds), degrees: { _ in "" }, now: now, live: false)
         #expect(cached.rainMarkers(through: last).isEmpty)
+    }
+
+    @Test("降水量は区間の末尾で受け取り、表示は開始時刻。日付・欠測・保存済み・雪を区別")
+    func rainStrengthAndAmount() throws {
+        let kinds: [WeatherKind] = [.rain, .rain, .cloudy]
+        let amounts: [Int: Double] = [1: 0, 2: 1.5, 3: 21]
+        let weather = forecast(.clear, kinds, probability: nil, amounts: amounts)
+        let values = HourForecast.amountsByStart(weather.hours)
+        #expect(values[hour] == 0)
+        #expect(values[hour.addingTimeInterval(3600)] == 1.5)
+        #expect(values[hour.addingTimeInterval(10800)] == nil)
+        let peak = try #require(UmbrellaForecast(weather: weather, now: now).strength)
+        #expect(peak.start == hour.addingTimeInterval(7200))
+        #expect(peak.millimeters == 21)
+        let ja = Locale(identifier: "ja_JP")
+        #expect(RainTiming.clock(peak.start, after: now, weather: weather, locale: ja) == "明日1時")
+        #expect(UmbrellaForecast(weather: weather, now: now, live: false).strength == nil)
+        let later = now.addingTimeInterval(3600)
+        #expect(UmbrellaForecast(weather: weather, now: later).strength == nil)
+        for incomplete in [forecast(.clear, kinds, missing: 2, amounts: amounts),
+                           forecast(.clear, kinds, duplicate: 2, amounts: amounts),
+                           forecast(.clear, kinds, hidden: 2, amounts: amounts),
+                           forecast(.clear, [.rain, .snow, .rain], amounts: amounts),
+                           forecast(.clear, kinds, amounts: [2: -1, 3: .nan]),
+                           forecast(.clear, kinds)] {
+            #expect(UmbrellaForecast(weather: incomplete, now: now).strength == nil)
+        }
+    }
+
+    @Test("雨の階級の境界と微量・未取得・旧キャッシュを区別")
+    func amountLabels() throws {
+        let ja = Locale(identifier: "ja_JP")
+        #expect(RainStrength.amountText(nil, locale: ja) == "—")
+        #expect(RainStrength.amountText(0, locale: ja) == "0 mm")
+        #expect(RainStrength.amountText(0.01, locale: ja) == "<0.1 mm")
+        for (mm, label) in [(2.9, String(localized: "弱い雨")), (3, String(localized: "雨")),
+                            (10, String(localized: "やや強い雨")), (20, String(localized: "強い雨")),
+                            (30, String(localized: "激しい雨")), (50, String(localized: "非常に激しい雨")),
+                            (80, String(localized: "猛烈な雨"))] {
+            #expect(RainStrength(start: hour, millimeters: mm).label == label)
+        }
+        let data = Data(#"{"id":1,"date":0,"temperature":12,"kind":"rain","isDay":true,"daylightKnown":true}"#.utf8)
+        let old = try JSONDecoder().decode(HourForecast.self, from: data)
+        #expect(old.precipitationMM == nil)
     }
 }

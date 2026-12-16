@@ -293,7 +293,8 @@ private struct WeatherPresentationQAPreview: View {
             return HourForecast(id: index, date: date,
                          temperature: missingHourlyTemperature && index == 1 ? 1e100 : temperature, kind: kind,
                          isDay: isDay, precipitationProbability: missingRain ? nil : (zeroRain ? 0 : (rainBoundaryQA ? (index == 0 ? 80 : 0) : chance)),
-                         daylightKnown: !(allUnknownDaylight || (unknownDaylight && index == 1)))
+                         daylightKnown: !(allUnknownDaylight || (unknownDaylight && index == 1)),
+                         precipitationMM: rainChanges ? (index == peakIndex ? 21 : (rainy(index - 1) ? 1.5 : 0)) : nil)
         }
         let partialDaily = ProcessInfo.processInfo.arguments.contains("-SoradamaQAPartialDaily")
         let emptyDaily = ProcessInfo.processInfo.arguments.contains("-SoradamaQAEmptyDaily")

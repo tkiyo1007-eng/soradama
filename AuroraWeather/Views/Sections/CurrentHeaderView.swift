@@ -20,6 +20,7 @@ struct CurrentHeaderView: View {
 
     var showsLastKnownLocation = false
     var onChoosePlace: (() -> Void)?
+    var onOpenRadar: (() -> Void)?
     var onShowHour: ((Date) -> Void)?
 
     /// 今日の日別予報がない場合は、現在気温を最高・最低として補わない。
@@ -164,8 +165,7 @@ struct CurrentHeaderView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Self.accessibilityLabel(summary: summary.accessibilityLabel, voice: spokenDetails.isEmpty ? nil : spokenDetails, collapseProgress: collapseProgress))
                 .accessibilityIdentifier("weather.header")
-                QuickRainSummary(weather: weather, forecast: rain, onShowHour: onShowHour,
-                                 backgroundTint: weather.isDay ? inset : nil)
+                rainPanel(rain, tint: weather.isDay ? inset : nil)
                     .padding(.top, 1)
                 overnightLow
             }
@@ -318,6 +318,39 @@ struct CurrentHeaderView: View {
 
     private var rimLight: Color {
         weather.isDay ? Color(red: 1, green: 0.90, blue: 0.70) : Color(red: 0.74, green: 0.86, blue: 1)
+    }
+
+    private func rainPanel(_ rain: UmbrellaForecast, tint: Color?) -> some View {
+        let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            QuickRainSummary(weather: weather, forecast: rain, onShowHour: onShowHour, backgroundTint: tint)
+            if let onOpenRadar {
+                Button(action: onOpenRadar) {
+                    Label("レーダー", systemImage: "dot.radiowaves.left.and.right")
+                        .labelStyle(RadarLabelStyle(stacked: textSize < .xxLarge))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 52, maxWidth: textSize >= .xxLarge ? .infinity : nil, minHeight: 56)
+                        .background(tint ?? Color(red: 0.065, green: 0.13, blue: 0.25),
+                                    in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("雨雲レーダー")
+                .accessibilityIdentifier("weather.quickRadar")
+            }
+        }
+    }
+
+    private struct RadarLabelStyle: LabelStyle {
+        let stacked: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))
+            return layout {
+                configuration.icon.font(.title3)
+                configuration.title.fixedSize()
+            }
+        }
     }
 
     private var placeCaption: LocalizedStringKey {

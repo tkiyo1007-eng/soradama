@@ -63,19 +63,9 @@ struct RainTiming {
     }
 
     func text(now: Date, weather: WeatherBundle, locale: Locale) -> (title: String, detail: String?) {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = weather.timeZone
-        let dates = weather.hours.map(\.date)
         func time(_ date: Date, after reference: Date) -> String {
-            var format = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, timeZone: weather.timeZone).hour()
-            if calendar.component(.minute, from: date) != 0 { format = format.minute() }
-            var clock = date.formatted(format)
-            if let offset = ForecastTimeLabels.repeatedTimeOffset(date, among: dates, in: weather.timeZone) {
-                clock += " " + offset
-            }
-            return calendar.isDate(date, inSameDayAs: reference) ? clock : String(localized: "明日\(clock)", locale: locale)
+            Self.clock(date, after: reference, weather: weather, locale: locale)
         }
-
         let when = time(first, after: now)
         if startsWithRain {
             let title = String(localized: "\(when)ごろにやむ見込み", locale: locale)
@@ -90,5 +80,71 @@ struct RainTiming {
             return (title, String(localized: "\(end)ごろにやみ、\(again)ごろから再び雨", locale: locale))
         }
         return (title, String(localized: "\(end)ごろにやむ見込み", locale: locale))
+    }
+
+    static func clock(_ date: Date, after reference: Date, weather: WeatherBundle, locale: Locale) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = weather.timeZone
+        let dates = weather.hours.map(\.date)
+        var format = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, timeZone: weather.timeZone).hour()
+        if calendar.component(.minute, from: date) != 0 { format = format.minute() }
+        var clock = date.formatted(format)
+        if let offset = ForecastTimeLabels.repeatedTimeOffset(date, among: dates, in: weather.timeZone) {
+            clock += " " + offset
+        }
+        return calendar.isDate(date, inSameDayAs: reference) ? clock : String(localized: "明日\(clock)", locale: locale)
+    }
+}
+
+/// Hourly totals include snow. Only describe intensity for an uninterrupted rain forecast.
+struct RainStrength {
+    let start: Date
+    let millimeters: Double
+
+    static func strongest(weather: WeatherBundle, window: DateInterval) -> Self? {
+        let now = window.start
+        guard weather.kind != .snow, now.timeIntervalSince(weather.fetchedAt) < 3600,
+              WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: now) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = weather.timeZone
+        guard let start = calendar.dateInterval(of: .hour, for: now)?.start else { return nil }
+        let hours = HourForecast.orderedUnique(weather.hours).filter { $0.date >= start }
+        guard let first = hours.first, first.date == start,
+              weather.fetchedAt >= start || first.kind.isDry == weather.kind.isDry else { return nil }
+        let amounts = HourForecast.amountsByStart(hours)
+        var best: Self?
+        for (hour, next) in zip(hours, hours.dropFirst()) {
+            guard hour.date < window.end, next.date.timeIntervalSince(hour.date) == 3600,
+                  hour.hasKnownDaylight, next.hasKnownDaylight, hour.kind != .snow, next.kind != .snow else { break }
+            let kind = hour.date == start ? weather.kind : hour.kind
+            guard !kind.isDry, let amount = amounts[hour.date], amount > (best?.millimeters ?? 0) else { continue }
+            best = Self(start: hour.date, millimeters: amount)
+        }
+        return best
+    }
+
+    // 気象庁の「雨の強さと降り方」と「降水に関する用語」に合わせる。
+    var label: String {
+        switch millimeters {
+        case 80...: String(localized: "猛烈な雨")
+        case 50...: String(localized: "非常に激しい雨")
+        case 30...: String(localized: "激しい雨")
+        case 20...: String(localized: "強い雨")
+        case 10...: String(localized: "やや強い雨")
+        case 3...: String(localized: "雨")
+        default: String(localized: "弱い雨")
+        }
+    }
+
+    func summary(now: Date, weather: WeatherBundle, locale: Locale) -> String {
+        let time = RainTiming.clock(start, after: now, weather: weather, locale: locale)
+        let amount = Self.amountText(millimeters, locale: locale)
+        return String(localized: "\(time)台は\(label)（\(amount)）", locale: locale)
+    }
+
+    static func amountText(_ amount: Double?, locale: Locale) -> String {
+        guard let amount else { return "—" }
+        if amount > 0 && amount < 0.1 { return "<" + 0.1.formatted(.number.locale(locale)) + " mm" }
+        return amount.formatted(.number.precision(.fractionLength(0...2)).locale(locale)) + " mm"
     }
 }

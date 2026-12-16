@@ -6,12 +6,19 @@ struct UmbrellaForecast {
     let peak: PrecipitationProbability.Peak?
     let kind: WeatherKind
     let rainTiming: RainTiming?
+    let strength: RainStrength?
 
     init(weather: WeatherBundle, now: Date, live: Bool = true) {
         kind = weather.kind
         window = DateInterval(start: now, duration: Double(Self.hours) * 3600)
         rainTiming = live ? RainTiming(weather: weather, window: window) : nil
+        strength = live ? RainStrength.strongest(weather: weather, window: window) : nil
         peak = PrecipitationProbability.peak(hours: weather.hours, from: now, until: window.end)
+    }
+
+    var strengthBeforeDetail: Bool {
+        guard let strength, let rainTiming, !rainTiming.startsWithRain else { return false }
+        return strength.start < (rainTiming.second ?? window.end)
     }
 
     @MainActor var index: UmbrellaIndexView {
@@ -82,19 +89,22 @@ struct QuickRainSummary: View {
         let peak = forecast.peak
         let probability = PrecipitationProbability.displayedInteger(peak?.probability)
         let advice = UmbrellaAdvice(probability: probability, kind: forecast.kind)
+        let strength = strengthText(locale: locale)
         let chance = probability.map { String(localized: "今後10時間の最大降水確率 \($0)%", locale: locale) } ?? String(localized: "今後10時間の最大降水確率は不明", locale: locale)
         if let rain = forecast.rainTiming {
             let text = rain.text(now: window.start, weather: weather, locale: locale)
             let reminder = forecast.kind.isDry ? String(localized: "折りたたみ傘があると安心", locale: locale) : advice.headline(during: nil)
             let detail = text.detail ?? reminder
             let spokenChance = probability.map { String(localized: "今後10時間の最大降水確率\($0)パーセント", locale: locale) } ?? chance
-            let label = [text.title, detail, spokenChance].joined(separator: " · ")
+            let lines = forecast.strengthBeforeDetail
+                ? [text.title, strength, detail, spokenChance] : [text.title, detail, strength, spokenChance]
+            let label = lines.compactMap { $0 }.joined(separator: " · ")
             return (detail, chance, text.title, label)
         }
         let timing = peak.flatMap { Self.timing(for: $0, window: window, timeZone: weather.timeZone, locale: locale) }
         let headline = advice.headline(during: timing?.clocks)
         let spokenAdvice = peak == nil ? [headline, chance].joined(separator: " · ") : forecast.index.accessibilityText
-        let label = [timing?.description, spokenAdvice].compactMap { $0 }.joined(separator: " · ")
+        let label = [timing?.description, spokenAdvice, strength].compactMap { $0 }.joined(separator: " · ")
         var supportingNote: String? {
             guard let peak, probability != 0 else { return nil }
             if !forecast.kind.isDry { return timing?.description }
@@ -104,36 +114,65 @@ struct QuickRainSummary: View {
         return (headline, chance, supportingNote, label)
     }
 
+    private func strengthText(locale: Locale) -> String? {
+        guard let strength = forecast.strength else { return nil }
+        let reference = forecast.rainTiming.map { $0.first <= strength.start ? $0.first : forecast.window.start }
+        return strength.summary(now: reference ?? forecast.window.start, weather: weather, locale: locale)
+    }
+
     var body: some View {
         let (headline, chance, supportingNote, label) = message(locale: locale)
         let target = forecast.linkedHour(in: weather)
-        Group {
-            if let target, let onShowHour {
-                Button { onShowHour(target) } label: {
-                    summary(headline: headline, chance: chance, note: supportingNote, linked: true)
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if let target, let onShowHour {
+                    Button { onShowHour(target) } label: {
+                        summary(headline: headline, chance: chance, note: supportingNote, linked: true)
+                    }
+                    .buttonStyle(SkyPress())
+                    .accessibilityHint("この時間帯の予報を見る")
+                } else {
+                    summary(headline: headline, chance: chance, note: supportingNote, linked: false)
+                        .accessibilityElement(children: .ignore)
                 }
-                .buttonStyle(SkyPress())
-                .accessibilityHint("この時間帯の予報を見る")
-            } else {
-                summary(headline: headline, chance: chance, note: supportingNote, linked: false)
-                    .accessibilityElement(children: .ignore)
+            }
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityIdentifier("weather.quickRainSummary")
+            if separateChance {
+                // The button already includes the probability in its spoken summary.
+                Text(verbatim: chance)
+                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .foregroundStyle(weather.isDay ? DaylightPalette.ink : .white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
             }
         }
-        .accessibilityLabel(Text(verbatim: label))
-        .accessibilityIdentifier("weather.quickRainSummary")
+    }
+
+    private var separateChance: Bool {
+        dynamicTypeSize.isAccessibilitySize && forecast.strength != nil
     }
 
     private func summary(headline: String, chance: String, note: String?, linked: Bool) -> some View {
         // 雨の変わり目を優先。時刻が分からないときは従来の傘の案内を使う。
         let showPeak = !forecast.kind.isDry && forecast.peak?.firstInterval != forecast.window
         let leadingTime = forecast.rainTiming != nil || showPeak ? note : nil
+        let strengthLine = strengthText(locale: locale).map {
+            Text(verbatim: $0)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(weather.isDay ? DaylightPalette.accent : Color(red: 0.68, green: 0.92, blue: 1))
+        }
         let lines = VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: leadingTime ?? headline)
                 .font(dynamicTypeSize.isAccessibilitySize ? .subheadline.bold() : .headline.bold())
+            if forecast.strengthBeforeDetail { strengthLine }
             if leadingTime != nil {
                 Text(verbatim: headline).font(.subheadline.weight(.medium))
             }
-            Text(verbatim: chance).font(.footnote.weight(.medium).monospacedDigit())
+            if !forecast.strengthBeforeDetail { strengthLine }
+            if !separateChance {
+                Text(verbatim: chance).font(.footnote.weight(.medium).monospacedDigit())
+            }
             if leadingTime == nil, let note { Text(verbatim: note).font(.caption) }
         }
         .multilineTextAlignment(.leading)
