@@ -150,6 +150,7 @@ struct WeatherPageView: View {
                             movedAt: viewModel.movedAt,
                             retryLocation: { Task { await viewModel.pullToRefresh(place.id) } },
                             rainAlertsPaused: viewModel.rainAlertsEnabled && viewModel.rainPlan.paused,
+                            morningAlertsPaused: viewModel.morningAlertsEnabled && viewModel.rainPlan.paused,
                             rainWindow: viewModel.rainWindow(for: place.id, now: context.date),
                             onChoosePlace: onChoosePlace,
                             onOpenRadar: RadarService.isCovered(latitude: place.latitude, longitude: place.longitude)
@@ -179,7 +180,7 @@ struct WeatherPageView: View {
                     // 傘の案内に続けて、選択地点の時間別予報を見せる。
                     // 今日の空玉は記録時の天気なので、予報の後に分けて置く。
                     TimelineView(.everyMinute) { context in
-                        hourlyForecast(weather, now: context.date)
+                        hourlyForecast(weather, now: context.date, reader: reader)
                     }
 
                     // Keep the orb, waiting message and recording hint on the same device day.
@@ -300,13 +301,23 @@ struct WeatherPageView: View {
         .onDisappear { hourlyFocus = nil }
     }
 
-    private func hourlyForecast(_ weather: WeatherBundle, now: Date) -> some View {
+    @ViewBuilder private func hourlyForecast(_ weather: WeatherBundle, now: Date, reader: ScrollViewProxy) -> some View {
         let live = !viewModel.cachedBundleIDs.contains(place.id) && !(place.isCurrentLocation && viewModel.showsLastKnownLocation)
+        let outlook = OutingForecast(weather: weather, now: now, live: live)
         let invalidRequest: HourlyForecastCard.FocusRequest? = hourlyFocus.flatMap { request in
+            if request.isOuting {
+                return outlook?.stops.contains { $0.forecast?.date == request.date } == true ? nil : request
+            }
             let target = UmbrellaForecast(weather: weather, now: now, live: live).linkedHour(in: weather)
             return target == request.date ? nil : request
         }
-        return HourlyForecastCard(weather: weather, degrees: viewModel.degrees, now: now,
+        if let outlook {
+            OutingForecastView(outlook: outlook, units: viewModel.units, current: weather.temperature) { date in
+                hourlyFocus = .init(date: date, isOuting: true)
+                reader.scrollTo(HourlyForecastCard.ScrollTarget.columns, anchor: .center)
+            }
+        }
+        HourlyForecastCard(weather: weather, degrees: viewModel.degrees, now: now,
                                   focusRequest: invalidRequest == nil ? hourlyFocus : nil, live: live)
             .onChange(of: invalidRequest, initial: true) { _, invalid in
                 // 元の予報に戻っても、以前の選択を復活させない。

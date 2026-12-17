@@ -26,6 +26,7 @@ struct CurrentHeaderView: View {
     var movedAt: Date?
     var retryLocation: (() -> Void)?
     var rainAlertsPaused = false
+    var morningAlertsPaused = false
     var rainWindow: RainAlertPlan.Window?
     var onChoosePlace: (() -> Void)?
     var onOpenRadar: (() -> Void)?
@@ -70,8 +71,8 @@ struct CurrentHeaderView: View {
         let live = !isCached && !(isCurrentLocation && showsLastKnownLocation)
         let rain = UmbrellaForecast(weather: weather, now: now, live: live)
         let comparison = live ? OrbVoice.highDifference(weather, now: now, units: units).map(OrbVoice.highComparison) : nil
-        let voice = live && weather.kind.isDry
-            ? OrbVoice.outingTip(for: weather, rain: rain) ?? OrbVoice.line(for: weather, rain: rain)
+        let voice = live
+            ? OrbVoice.outingTip(for: weather, rain: rain) ?? (weather.kind.isDry ? OrbVoice.line(for: weather, rain: rain) : nil)
             : nil
         let spokenDetails = [comparison, voice].compactMap { $0 }.joined(separator: locale.language.languageCode?.identifier == "ja" ? "、" : ", ")
         let showsCompactWeather = Self.showsCompactWeather(at: collapseProgress)
@@ -104,9 +105,7 @@ struct CurrentHeaderView: View {
 
                 if isCurrentLocation, showsLastKnownLocation, !checkingLocation, let retryLocation {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(rainAlertsPaused
-                             ? LocalizedStringKey("現在地がわからないため、雨通知を一時停止しています。")
-                             : "現在地を確認できませんでした。")
+                        Text(locationProblem)
                             .fixedSize(horizontal: false, vertical: true)
                         Button(action: retryLocation) {
                             Label("現在地を再確認", systemImage: "location")
@@ -414,6 +413,12 @@ struct CurrentHeaderView: View {
         state.wrappedValue = date
         do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
         if state.wrappedValue == date { state.wrappedValue = nil }
+    }
+
+    private var locationProblem: LocalizedStringKey {
+        if morningAlertsPaused && rainAlertsPaused { return "現在地を確認するまで、雨通知と朝の傘予報をお休みします。" }
+        if morningAlertsPaused { return "現在地を確認するまで、朝の傘予報をお休みします。" }
+        return rainAlertsPaused ? "現在地がわからないため、雨通知を一時停止しています。" : "現在地を確認できませんでした。"
     }
 
     private var placeCaption: LocalizedStringKey {

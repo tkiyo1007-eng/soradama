@@ -29,11 +29,48 @@ enum OrbVoice {
 
     /// 雨の時間や傘の要否は直下の案内に任せ、服装を決める手がかりを一つだけ選ぶ。
     static func outingTip(for weather: WeatherBundle, rain: UmbrellaForecast) -> String? {
-        guard weather.kind.isDry, let peak = rain.peak else { return nil }
+        let now = rain.window.start
+        guard weather.canDisplay(at: now), now.timeIntervalSince(weather.fetchedAt) < 3600 else { return nil }
+        if weather.kind == .snow { return String(localized: "足元は、滑りにくい靴で。") }
+        if !weather.kind.isDry { return String(localized: "今日は濡れにくい靴で。") }
+        guard let peak = rain.peak else { return nil }
         let feels = weather.apparentTemperature
         guard feels.isFinite else { return nil }
         if feels <= 5 { return String(localized: "外に出るなら、首元まで暖かく。") }
         if feels >= 30 { return String(localized: "涼しい服装で、飲み物も忘れずに。") }
+        if weather.windSpeed.isFinite, weather.windSpeed >= 8, feels < 22 {
+            return String(localized: "風が強め。風を通しにくい上着を。")
+        }
+        if let outlook = OutingForecast(weather: weather, now: now, live: true) {
+            let remaining = outlook.stops.filter { !$0.tomorrow }
+            // 夜は、直近の雨や冷え込みを優先したうえで明日の支度を手伝う。
+            if remaining.isEmpty, feels > 12, peak.probability < 50,
+               let nextHours = weather.maxPrecipitationProbability(withinHours: 2, now: rain.window.end),
+               nextHours < 50 {
+                if let snow = outlook.stops.first(where: { $0.forecast?.kind == .snow }) {
+                    return String(localized: "\(snow.name)は雪。滑りにくい靴で。")
+                }
+                if let rain = outlook.stops.first(where: { $0.forecast?.kind.isDry == false }) {
+                    return String(localized: "\(rain.name)は雨。濡れにくい靴で。")
+                }
+                if let morning = outlook.stops.first(where: { $0.hour == 8 })?.forecast,
+                   let noon = outlook.stops.first(where: { $0.hour == 12 })?.forecast,
+                   morning.temperature <= 15, noon.temperature - morning.temperature >= 6 {
+                    return String(localized: "明日は朝と昼で気温差。脱ぎやすい上着を。")
+                }
+            }
+            if let evening = remaining.first(where: { $0.hour == 18 })?.forecast {
+                if evening.kind == .snow { return String(localized: "帰りは雪の予報。滑りにくい靴で。") }
+                if !evening.kind.isDry { return String(localized: "帰りは雨の予報。濡れにくい靴で。") }
+                if evening.temperature <= 15, weather.temperature - evening.temperature >= 5 {
+                    return String(localized: "帰りは冷えそう。上着を一枚。")
+                }
+            }
+            if let noon = remaining.first(where: { $0.hour == 12 })?.forecast,
+               noon.temperature - weather.temperature >= 6, noon.temperature >= 16 {
+                return String(localized: "昼は暖かくなりそう。脱ぎ着しやすい服で。")
+            }
+        }
         if peak.probability >= 50 { return nil }
         if feels <= 12 { return String(localized: "外はひんやり。上着を一枚。") }
         if let difference = highDifference(weather, now: rain.window.start, units: .celsius) {

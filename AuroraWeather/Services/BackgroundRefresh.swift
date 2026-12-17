@@ -65,7 +65,8 @@ enum BackgroundRefresh {
 
         guard let place = SharedStore.lastPlaceIfAvailable() else { return false }
         let rain = RainAlertPlan.shared
-        if rain.paused && !morningEnabled { return true }
+        if rain.paused { return true }
+        let morningRevision = rain.morningRevision
         let revision = rain.revision
         let bundle: WeatherBundle
         do {
@@ -83,12 +84,11 @@ enum BackgroundRefresh {
               currentPlace.longitude == place.longitude,
               currentPlace.isCurrentLocation == place.isCurrentLocation else { return false }
 
-        let notifications = NotificationService()
         if rainEnabled && defaults.bool(forKey: "aurora.rainAlerts") && rain.revision == revision {
             rain.update(bundle, placeName: currentPlace.name)
         }
-        if morningEnabled && defaults.bool(forKey: "aurora.morningAlerts") {
-            notifications.scheduleMorningUmbrella(for: bundle, placeName: currentPlace.name)
+        if morningEnabled && rain.canRefreshMorning(since: morningRevision) {
+            rain.updateMorning(bundle, placeName: currentPlace.name)
         }
         // 取れたてのデータでウィジェットも更新しておく
         WidgetCenter.shared.reloadAllTimelines()

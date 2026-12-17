@@ -873,9 +873,14 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         let weather = savedBundle(date: now, hours: [HourForecast(id: 0, date: now.addingTimeInterval(7200),
                                                                temperature: 19, kind: .clear, isDay: true,
                                                                precipitationProbability: 65)])
+        var morningUpdates: [String] = []
         let model = WeatherViewModel(qaPlace: home, service: WeatherService(session: session),
-                                     cache: WeatherCache(fileURL: file), initialFresh: weather, additionalPlaces: [city])
+                                     cache: WeatherCache(fileURL: file), initialFresh: weather, additionalPlaces: [city],
+                                     updateHomeAlerts: { bundle, name in
+            morningUpdates.append(bundle == nil ? "cancel" : name)
+        })
         model.qaEnableRainAlerts()
+        let inFlight = model.rainPlan.morningRevision
         #expect(model.rainWindow(for: home.id, now: now)?.probability == 65)
         #expect(model.rainWindow(for: city.id, now: now) == nil)
         let start = ContinuousClock.now
@@ -888,13 +893,20 @@ private final class SyntheticWeatherProtocol: URLProtocol, @unchecked Sendable {
         #expect(model.locationCheckedAt == nil && !model.refreshingLocation)
         model.rainPlan.update(weather, placeName: home.name)
         #expect(model.rainPlan.window == nil)
+        #expect(!model.rainPlan.canRefreshMorning(since: inFlight))
+        #expect(!model.rainPlan.canRefreshMorning(since: model.rainPlan.morningRevision))
+        #expect(morningUpdates.isEmpty)
         model.qaResolveLocation = { home }
         await model.refreshAfterBackground(now: start.advanced(by: .seconds(900)))
         #expect(model.locationCheckedAt != nil && model.movedAt == nil)
         #expect(!model.rainPlan.paused && model.rainWindow(for: home.id, now: now)?.probability == 65)
         #expect(model.rainWindow(for: home.id, now: now.addingTimeInterval(7200)) == nil)
         #expect(SyntheticWeatherProtocol.requestCount() == 0)
+        #expect(morningUpdates == ["Home"])
+        #expect(!model.rainPlan.canRefreshMorning(since: inFlight))
+        #expect(model.rainPlan.canRefreshMorning(since: model.rainPlan.morningRevision))
         model.qaSetPrimaryPlace(city)
+        #expect(morningUpdates == ["Home", "cancel"])
         #expect(model.rainPlan.window == nil && model.locationCheckedAt == nil)
     }
 

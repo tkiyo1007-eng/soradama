@@ -6,6 +6,55 @@ private func partlyCloudyQAHeader(language: String) -> String {
 }
 
 @MainActor final class QuickRainSummaryUITests: XCTestCase {
+    func testOutingJapanese() { checkOuting(language: "ja", maximum: false) }
+    func testOutingEnglish() { checkOuting(language: "en", maximum: false) }
+    func testOutingEnglishMaximum() { checkOuting(language: "en", maximum: true) }
+
+    private func checkOuting(language: String, maximum: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQAOuting",
+                               "-AppleLanguages", "(\(language))", "-AppleLocale", language == "ja" ? "ja_JP" : "en_US"]
+        if maximum { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        app.launch()
+        defer { app.terminate() }
+        let evening = app.buttons["weather.outing.18"]
+        guard evening.waitForExistence(timeout: 20) else { return XCTFail("Missing evening forecast") }
+        XCTAssertTrue(app.buttons["weather.outing.8"].label.contains("9°"))
+        XCTAssertTrue(app.buttons["weather.outing.12"].label.contains("20°"))
+        XCTAssertTrue(evening.label.contains("80%") && evening.label.contains("10°"), evening.label)
+        let page = app.scrollViews["weather.content"]
+        let viewport = app.frame.intersection(page.frame).insetBy(dx: 0, dy: 12)
+        if maximum {
+            let middle = page.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+            for _ in 0..<14 {
+                if viewport.contains(evening.frame) && evening.isHittable { break }
+                let limit = viewport.height * 0.35
+                let delta = max(-limit, min(limit, viewport.midY - evening.frame.midY))
+                middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: delta)),
+                             withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+        }
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "\(language)\(maximum ? "-max" : "")-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        capture("outing")
+        XCTAssertTrue(evening.isHittable)
+        evening.tap()
+        let column = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND selected == true", "weather.hourly.hour."
+        )).firstMatch
+        let visible = NSPredicate { _, _ in
+            column.exists && column.isHittable && app.frame.contains(column.frame)
+        }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: nil)], timeout: 15)
+        capture("hour")
+        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(column.exists && column.label.contains("80") && column.label.contains("10"), "Expected the 18:00 rain column")
+    }
+
     func testQuickRadar() {
         let app = XCUIApplication()
         app.launchArguments = ["-SoradamaQAPresentation", "-SoradamaQARainChanges",
@@ -1004,6 +1053,10 @@ private func partlyCloudyQAHeader(language: String) -> String {
             XCTAssertTrue(header.waitForExistence(timeout: 15))
             XCTAssertTrue(header.label.contains(lang == "ja" ? "最高は昨日より5°低め" : "High 9° below yesterday’s"), header.label)
             XCTAssertTrue(header.label.contains(lang == "ja" ? "首元まで暖かく" : "A scarf"), header.label)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "\(lang)-high-comparison"
+            shot.lifetime = .keepAlways
+            add(shot)
             try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription])
         }
     }

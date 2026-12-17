@@ -280,20 +280,22 @@ private struct WeatherPresentationQAPreview: View {
             if winterKind == .rain { return (0...2).contains(index) || (6...9).contains(index) }
             return (2...4).contains(index)
         }
-        let lastHour = winterKind == nil ? 24 : 32
+        let outing = ProcessInfo.processInfo.arguments.contains("-SoradamaQAOuting")
+        let lastHour = outing ? 27 : (winterKind == nil ? 24 : 32)
         let hours = (0...lastHour).filter { !(missingHour && $0 == 2) && !(missingFirstHour && $0 == 0) && !(missingLastHour && $0 == 23) }.map { index in
             let date = (rainBoundaryQA ? rainEnds : hour).addingTimeInterval(Double(index) * 3600)
             let hourOfDay = calendar.component(.hour, from: date)
-            let temperature = winterKind == nil ? 15 + Double(index % 5) : Double(abs(hourOfDay - 6)) - 4
+            let temperature = outing ? (hourOfDay == 8 ? 9.0 : hourOfDay == 12 ? 20.0 : hourOfDay == 18 ? 10.0 : 15.0)
+                : (winterKind == nil ? 15 + Double(index % 5) : Double(abs(hourOfDay - 6)) - 4)
             // A 2-hour peak starting eight columns offscreen, including on small phones.
             let sampleProbability = latePeakQA ? ([9, 10].contains(index) ? 70.0 : 10.0) : Double(10 + index % 4 * 10)
-            let kind: WeatherKind = rainChanges ? (rainy(index) ? .rain : .cloudy) : (winterKind ?? .partlyCloudy)
+            let kind: WeatherKind = outing ? (hourOfDay == 18 ? .rain : .clear) : rainChanges ? (rainy(index) ? .rain : .cloudy) : (winterKind ?? .partlyCloudy)
             let peakIndex = winterKind == .rain ? 8 : 4
             let delayed = ProcessInfo.processInfo.arguments.contains("-SoradamaQALaterProbability")
-            let chance = delayed && index == 3 ? 40.0 : rainChanges ? (index == peakIndex ? 80.0 : (rainy(index - 1) ? 60 : 10)) : sampleProbability
+            let chance = outing ? (hourOfDay == 19 ? 80.0 : 10.0) : delayed && index == 3 ? 40.0 : rainChanges ? (index == peakIndex ? 80.0 : (rainy(index - 1) ? 60 : 10)) : sampleProbability
             return HourForecast(id: index, date: date,
                          temperature: missingHourlyTemperature && index == 1 ? 1e100 : temperature, kind: kind,
-                         isDay: isDay, precipitationProbability: missingRain ? nil : (zeroRain ? 0 : (rainBoundaryQA ? (index == 0 ? 80 : 0) : chance)),
+                         isDay: outing ? (6..<18).contains(hourOfDay) : isDay, precipitationProbability: missingRain ? nil : (zeroRain ? 0 : (rainBoundaryQA ? (index == 0 ? 80 : 0) : chance)),
                          daylightKnown: !(allUnknownDaylight || (unknownDaylight && index == 1)),
                          precipitationMM: rainChanges ? (index == peakIndex ? 21 : (rainy(index - 1) ? 1.5 : 0)) : nil)
         }

@@ -75,12 +75,8 @@ final class WeatherViewModel {
         rainPlan = .shared
         weatherService = WeatherService()
         cache = WeatherCache()
-        updateHomeAlerts = { [notifications] weather, name in
-            let defaults = UserDefaults.standard
-            if defaults.bool(forKey: WeatherViewModel.morningAlertsKey) {
-                if let weather { notifications.scheduleMorningUmbrella(for: weather, placeName: name) }
-                else { notifications.cancelMorningUmbrella() }
-            }
+        updateHomeAlerts = { weather, name in
+            RainAlertPlan.shared.updateMorning(weather, placeName: name)
         }
         let locationPreference = SharedStore.primaryLocationPreference()
         let availablePlace = locationPreference?.place ?? SharedStore.lastPlaceIfAvailable()
@@ -335,7 +331,9 @@ final class WeatherViewModel {
             }
             if id == primaryPlace.id && sharedHomeMatches {
                 let currentPrimary = primaryPlace
-                updateHomeAlerts(bundle, currentPrimary.name)
+                if !showsLastKnownLocation && !rainPlan.paused {
+                    updateHomeAlerts(bundle, currentPrimary.name)
+                }
                 if rainAlertsEnabled && !showsLastKnownLocation {
                     rainPlan.update(bundle, placeName: currentPrimary.name)
                 }
@@ -545,7 +543,7 @@ final class WeatherViewModel {
             // 閲覧したばかりの都市は再取得が省略される。新しい予報がなければ
             // 旧ホームの予約だけを取り消し、次の取得成功時に予約し直す。
             let recent = cachedBundleIDs.contains(place.id) ? nil : recentWeather(for: place.id)
-            if homeChanged { updateHomeAlerts(recent, place.name) }
+            updateHomeAlerts(recent, place.name)
             if rainAlertsEnabled {
                 rainPlan.cancel()
                 if let recent { rainPlan.update(recent, placeName: place.name) }
@@ -675,14 +673,17 @@ final class WeatherViewModel {
         if enabled {
             let granted = await notifications.requestAuthorization()
             morningAlertsEnabled = granted
-            if granted, let bundle = bundles[primaryPlace.id] {
-                notifications.scheduleMorningUmbrella(for: bundle, placeName: primaryPlace.name)
-            }
         } else {
             morningAlertsEnabled = false
-            notifications.cancelMorningUmbrella()
         }
         UserDefaults.standard.set(morningAlertsEnabled, forKey: Self.morningAlertsKey)
+        guard morningAlertsEnabled else {
+            notifications.cancelMorningUmbrella()
+            return
+        }
+        guard sharedHomeMatches else { return }
+        let usable = !showsLastKnownLocation && !needsPrimaryLocation && !cachedBundleIDs.contains(primaryPlace.id)
+        updateHomeAlerts(usable ? recentWeather(for: primaryPlace.id) : nil, primaryPlace.name)
     }
 
     func setStreakReminders(_ enabled: Bool) async {

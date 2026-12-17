@@ -138,7 +138,7 @@ struct QuickRainSummary: View {
             }
             .accessibilityLabel(Text(verbatim: label))
             .accessibilityIdentifier("weather.quickRainSummary")
-            if separateChance {
+            if showsChance && separateChance {
                 // The button already includes the probability in its spoken summary.
                 Text(verbatim: chance)
                     .font(.footnote.weight(.medium).monospacedDigit())
@@ -147,6 +147,10 @@ struct QuickRainSummary: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private var showsChance: Bool {
+        forecast.rainTiming == nil || forecast.peak == nil || onShowHour == nil
     }
 
     private var separateChance: Bool {
@@ -170,10 +174,12 @@ struct QuickRainSummary: View {
                 Text(verbatim: headline).font(.subheadline.weight(.medium))
             }
             if !forecast.strengthBeforeDetail { strengthLine }
-            if !separateChance {
+            if showsChance && !separateChance {
                 Text(verbatim: chance).font(.footnote.weight(.medium).monospacedDigit())
             }
-            if leadingTime == nil, let note { Text(verbatim: note).font(.caption) }
+            if leadingTime == nil, let note, forecast.peak?.firstInterval != forecast.window {
+                Text(verbatim: note).font(.caption)
+            }
         }
         .multilineTextAlignment(.leading)
         return HStack(spacing: 8) {

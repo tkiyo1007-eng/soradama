@@ -17,8 +17,11 @@ struct HourlyForecastCard: View {
         let date: Date
         private let id = UUID()
 
-        init(date: Date) {
+        let isOuting: Bool
+
+        init(date: Date, isOuting: Bool = false) {
             self.date = date
+            self.isOuting = isOuting
         }
     }
 
@@ -125,19 +128,42 @@ struct HourlyForecastCard: View {
         return Dictionary(uniqueKeysWithValues: changes.map { ($0.date, $0.change) })
     }
 
+    // 8:01の「明日の朝」は通常の24列の先。選んだ時だけそこまで表示する。
+    func visibleColumns(hours: [HourForecast], calendar: Calendar) -> [HourForecast] {
+        guard let request = focusRequest, request.isOuting,
+              let start = calendar.dateInterval(of: .hour, for: now)?.start else {
+            return Self.columnsForDisplay(weather.hours, now: now, calendar: calendar)
+        }
+        let end = start.addingTimeInterval(24 * 3600)
+        return Self.hoursForDisplay(hours, now: now, calendar: calendar).filter {
+            $0.date < end || $0.date <= request.date
+        }
+    }
+
     var body: some View {
         // 表示時刻と配列を一度だけ確定し、日付の変わり目でも各列の判断を揃える。
         let calendar = forecastCalendar
-        let candidateHours = Self.columnsForDisplay(weather.hours, now: now, calendar: calendar)
+        let hours = weather.hours + weather.additionalMorningHours
+        let candidateHours = visibleColumns(hours: hours, calendar: calendar)
         let displayedHours = candidateHours.filter(\.hasKnownDaylight)
         let currentHourIndex = Self.currentHourIndex(in: displayedHours, now: now, calendar: calendar)
         let markers = rainMarkers(through: displayedHours.last?.date)
-        let amounts = HourForecast.amountsByStart(weather.hours)
+        let amounts = HourForecast.amountsByStart(hours)
         let showAmounts = displayedHours.contains { amounts[$0.date] != nil }
-        let allDates = weather.hours.map(\.date)
+        let allDates = hours.map(\.date)
         let offsets = displayedHours.map { ForecastTimeLabels.repeatedTimeOffset($0.date, among: allDates, in: weather.timeZone) }
         let hasRepeatedTime = offsets.contains { $0 != nil }
         GlassCard(title: "時間ごとの予報", systemImage: "clock") {
+            // ホームで降り始めなどを優先した時だけ、同じ10時間の確率をここに移す。
+            let summary = UmbrellaForecast(weather: weather, now: now, live: live)
+            if summary.rainTiming != nil,
+               focusRequest.map({ summary.window.contains($0.date) }) ?? true,
+               let maximum = PrecipitationProbability.displayedInteger(summary.peak?.probability) {
+                Text("今後10時間の最大降水確率 \(maximum)%")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if Self.hasMissingHours(candidateHours, now: now, calendar: calendar) {
                 Text("一部の時間帯の予報がありません")
                     .font(.caption)
@@ -167,7 +193,7 @@ struct HourlyForecastCard: View {
                                 let marker = markers[hour.date]
                                 let amount = amounts[hour.date]
                                 let offset = offsets[index]
-                                let probability = PrecipitationProbability.starting(at: hour.date, in: weather.hours)
+                                let probability = PrecipitationProbability.starting(at: hour.date, in: hours)
                                 VStack(spacing: showAmounts ? 4 : 8) {
                                     // 非表示の列も同じ高さを確保し、時刻と気温の位置を揃える。
                                     Text(verbatim: hour.date.monthDayLabel(in: weather.timeZone))
