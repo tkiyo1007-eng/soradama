@@ -1,6 +1,11 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "今日": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Today" } } } },
+    "明日": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Tomorrow" } } } },
+    "予報なし": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "No forecast" } } } },
+    "降水確率%@": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%@ chance of precipitation" } } } },
+    "降水確率は不明": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Chance of precipitation unavailable" } } } },
     "予報": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Forecast" } } } },
     "保存済み予報": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Saved forecast" } } } },
     "取得した天気が古いため更新できません。端末の日時を確認し、しばらくしてからもう一度お試しください。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The weather data is too old to update. Check your device's date and time, then try again later."}}}},
@@ -1193,12 +1198,12 @@
         }
       }
     },
-    "選択中の地点の天気と気温をひと目で。": {
+    "今の天気と気温。中サイズでは朝8時と帰りの18時の気温や降水確率も見られます。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The weather and temperature for your chosen place, at a glance."
+            "value": "See the current weather and temperature. The medium widget also shows the temperature and chance of precipitation at 8 AM and 6 PM."
           }
         }
       }

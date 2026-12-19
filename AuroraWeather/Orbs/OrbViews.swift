@@ -50,6 +50,22 @@ enum OrbCalendarLayout {
         }
         return days
     }
+
+    /// 記録日は予報地点ではなく端末の暦で決まる。月初も前月末を探し、欠けた日を別の日で埋めない。
+    static func recentPair(
+        for displayedMonth: Date, now: Date, calendar: Calendar, orbs: [String: DailyOrb]
+    ) -> (yesterday: DailyOrb, today: DailyOrb)? {
+        guard calendar.isDate(displayedMonth, equalTo: now, toGranularity: .month),
+              let previous = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)) else {
+            return nil
+        }
+        // DailyOrb.key と同じグレゴリオ暦のキーを、月の判定と同じタイムゾーンで求める。
+        let todayKey = SeasonalEvent.dayKey(for: now, calendar: calendar)
+        let previousKey = SeasonalEvent.dayKey(for: previous, calendar: calendar)
+        guard let today = orbs[todayKey], today.dateKey == todayKey,
+              let yesterday = orbs[previousKey], yesterday.dateKey == previousKey else { return nil }
+        return (yesterday, today)
+    }
 }
 
 /// 詳細の共有画像を作り直す条件。別の日の玉に切り替えたときに加え、
@@ -124,7 +140,7 @@ struct OrbCollectionView: View {
         return value.rounded().formatted(.percent.scale(1).locale(locale))
     }
 
-    private let calendar = Calendar.current
+    private var calendar: Calendar { .current }
 
     private static let monthTitleFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -149,6 +165,11 @@ struct OrbCollectionView: View {
                     VStack(spacing: 18) {
                         if showsGuideFirst { recordingGuide }
                         monthCalendar
+                        if let pair = OrbCalendarLayout.recentPair(
+                            for: displayedMonth, now: .now, calendar: calendar, orbs: store.orbs
+                        ) {
+                            recentOrbs(yesterday: pair.yesterday, today: pair.today)
+                        }
                         if !showsGuideFirst { recordingGuide }
                         statsRow
                         if TodayOrbWidgetDiscovery.shouldShow(
@@ -466,6 +487,64 @@ struct OrbCollectionView: View {
             }
             .frame(minHeight: 52)
         }
+    }
+
+    // MARK: 昨日と今日
+
+    private func recentOrbs(yesterday: DailyOrb, today: DailyOrb) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 16))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("記録した予報")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DaylightPalette.ink)
+                .accessibilityAddTraits(.isHeader)
+            layout {
+                recentOrbButton(yesterday, title: "昨日")
+                    .accessibilityIdentifier("orb.comparison.yesterday")
+                recentOrbButton(today, title: "今日")
+                    .accessibilityIdentifier("orb.comparison.today")
+            }
+        }
+    }
+
+    private func recentOrbButton(_ orb: DailyOrb, title: LocalizedStringKey) -> some View {
+        let place = orb.placeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let location = place.isEmpty ? String(localized: "情報なし", locale: locale) : place
+        let day = orb.date?.formatted(.dateTime.locale(locale).month(.abbreviated).day()) ?? orb.dateKey
+        let description = orb.isMilestone
+            ? String(localized: "\(day)の特別な空玉クリスタル、\(orb.season.label)の\(orb.timeOfDay.label)、\(orb.kind.label)", locale: locale)
+            : String(localized: "\(day)の空玉、\(orb.season.label)の\(orb.timeOfDay.label)、\(orb.kind.label)", locale: locale)
+        return Button {
+            Haptics.selection()
+            selectedOrb = orb
+        } label: {
+            VStack(spacing: 5) {
+                OrbDisplayStage(orb: orb, size: 76, decoration: seasonal.decoration(for: orb))
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                    Text(verbatim: day)
+                        .font(.caption)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DaylightPalette.accent)
+                }
+                .foregroundStyle(DaylightPalette.ink)
+                Text("\(location)・\(orb.kind.label)")
+                    .font(.caption)
+                    .foregroundStyle(DaylightPalette.secondaryInk)
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text("\(location)・\(description)"))
+        .accessibilityHint("この日の空玉を開きます")
     }
 
     // MARK: 統計

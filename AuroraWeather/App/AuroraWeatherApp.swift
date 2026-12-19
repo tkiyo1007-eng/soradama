@@ -34,7 +34,11 @@ struct AuroraWeatherApp: App {
                 } else if ProcessInfo.processInfo.arguments.contains("-SoradamaQACollectionArtwork") {
                     CollectionArtworkQAPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-SoradamaQAPresentation") {
-                    WeatherPresentationQAPreview()
+                    if let scene = UserDefaults.standard.string(forKey: "SoradamaQAOrbStage") {
+                        OrbStagePreview(storm: scene == "storm")
+                    } else {
+                        WeatherPresentationQAPreview()
+                    }
                 } else if ProcessInfo.processInfo.arguments.contains("-SoradamaQAWeatherFailure") {
                     if ProcessInfo.processInfo.arguments.contains("-SoradamaQAIntegratedRecovery") {
                         WeatherRecoveryQAPreview()
@@ -86,6 +90,32 @@ private struct RadarRecoveryQAPreview: View {
     var body: some View {
         RadarSheet(place: SavedPlace(name: "North Shore Weather Observatory", detail: "", latitude: 37.1, longitude: 138.2),
                    timeZone: TimeZone(identifier: "Asia/Tokyo")!, fetchFrames: { try await loader.fetch() })
+    }
+}
+
+private struct OrbStagePreview: View {
+    var storm: Bool
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let orb = DailyOrb(dateKey: storm ? "2026-08-12" : "2026-09-22",
+                           kind: storm ? .thunderstorm : .clear,
+                           tempMax: storm ? 30 : 24, tempMin: storm ? 25 : 18, humidity: 70,
+                           precipProbability: storm ? 80 : 10,
+                           placeName: locale.language.languageCode?.identifier == "ja" ? "上越市" : "Joetsu",
+                           isMilestone: storm, timeOfDay: storm ? .night : .dusk)
+        if ProcessInfo.processInfo.arguments.contains("-SoradamaQAOrbDetail") {
+            OrbCollectionView(initialSelectedOrb: orb, store: OrbStore(qaLegacyOrb: orb),
+                              guideDefaults: UserDefaults(suiteName: "soradama.stage.qa"), isolatedUnits: .celsius,
+                              checksWidgetInstallation: false, initialMonth: orb.date ?? .now)
+        } else {
+            GeometryReader { proxy in
+                OrbDisplayStage(orb: orb, size: proxy.size.width * 0.73, decoration: nil)
+                    .frame(maxHeight: .infinity)
+            }
+            .ignoresSafeArea()
+            .statusBarHidden()
+        }
     }
 }
 
@@ -347,6 +377,25 @@ private struct WeatherPresentationQAPreview: View {
         }
         var waiting: OrbWaitingPresentation?
         if !ProcessInfo.processInfo.arguments.contains("-SoradamaQAEmptyCollection") {
+            if ProcessInfo.processInfo.arguments.contains("-SoradamaQAOrbHistory") {
+                // Use device days for the collection and place days for each daily forecast.
+                for offset in (1...18).reversed() where offset != 6 && offset != 13 {
+                    let localDay = Calendar.current.date(byAdding: .day, value: -offset, to: now)!
+                    let day = calendar.startOfDay(for: localDay)
+                    let kind: WeatherKind = [.partlyCloudy, .clear, .rain, .snow, .thunderstorm][offset % 5]
+                    let recorded = calendar.date(bySettingHour: [10, 17, 15, 8, 21][offset % 5],
+                                                 minute: 0, second: 0, of: day)!
+                    let time = Calendar.current.isDate(recorded, inSameDayAs: localDay) ? recorded : localDay
+                    let forecast = DayForecast(id: -offset, date: day, kind: kind, tempMax: 14, tempMin: 7,
+                                               precipitationProbability: offset % 5 > 1 ? 80 : 10)
+                    let snapshot = WeatherBundle(fetchedAt: time, timeZoneID: zone.identifier, temperature: 12,
+                        apparentTemperature: 10, kind: kind, isDay: offset % 5 != 4, humidity: 65,
+                        windSpeed: 2, windDirection: 180, pressure: 1013, uvIndex: nil, visibility: nil,
+                        sunrise: day.addingTimeInterval(21600), sunset: day.addingTimeInterval(61200),
+                        hours: [], days: [forecast])
+                    _ = store.recordToday(from: snapshot, placeName: name, latitude: place.latitude, now: time)
+                }
+            }
             if emptyDaily && ProcessInfo.processInfo.arguments.contains("-SoradamaQAExistingOrb") {
                 let today = DayForecast(id: 0, date: day, kind: .cloudy, tempMax: 21, tempMin: 10, precipitationProbability: 0)
                 _ = store.recordToday(from: sampleWeather(days: [today]), placeName: name, latitude: place.latitude, now: now)
@@ -380,6 +429,23 @@ private struct WeatherPresentationQAPreview: View {
     }
 
     var body: some View {
+        if ProcessInfo.processInfo.arguments.contains("-SoradamaQACommuteWidget"),
+           let place = model.pages.first, let weather = model.bundles[place.id] {
+            let compact = ProcessInfo.processInfo.arguments.contains("-SoradamaQACompactWidth")
+            CommuteWidgetView(weather: weather, now: .now, placeName: place.name, units: model.units, live: true)?
+                .accessibilityIdentifier("qa.commuteWidget")
+                .padding(16)
+                .frame(width: compact ? 292 : 338, height: compact ? 141 : 158)
+                .background(LinearGradient(colors: weather.kind.skyColors(isDay: weather.isDay),
+                                           startPoint: .top, endPoint: .bottom)
+                    .overlay(.black.opacity(0.28)))
+                .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+        } else {
+            presentation
+        }
+    }
+
+    private var presentation: some View {
         ContentView(qaViewModel: model, orbStore: orbStore)
             .frame(maxWidth: ProcessInfo.processInfo.arguments.contains("-SoradamaQACompactWidth") ? 320 : .infinity)
             .overlay(alignment: .bottomLeading) {

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import AuroraWeather
 
 struct OutingForecastTests {
@@ -54,6 +55,48 @@ struct OutingForecastTests {
         let exact = sample(at(8), hours: [row(8), row(32)])
         #expect(OutingForecast(weather: exact, now: at(8), live: true)?.stops.first?.date == at(8))
         #expect(OutingForecast(weather: exact, now: at(8).addingTimeInterval(60), live: true)?.stops.last?.date == at(32))
+    }
+
+    @Test("ウィジェットは今日の帰りと明日の朝を現地時刻順に並べ、直後1時間の確率を使う")
+    func widgetCommute() throws {
+        let now = at(11)
+        var weather = sample(now, hours: [row(12), row(18, 6, .rain), row(19, chance: 80), row(32, 3)])
+        weather.additionalMorningHours = [row(33, chance: 0)]
+        let pair = try #require(OutingForecast(weather: weather, now: now, live: true)?.commuteStops)
+        #expect(pair.map(\.date) == [at(18), at(32)])
+        #expect(pair.map(\.tomorrow) == [false, true])
+        #expect(pair.map(\.probability) == [80, 0])
+        #expect(pair.map { $0.forecast?.temperature } == [6, 3])
+    }
+
+    @MainActor @Test("保存済み・古い予報・昼のみなら従来表示、片方の欠測は補わない")
+    func widgetAvailability() throws {
+        let now = at(7)
+        let weather = sample(now, hours: [row(8), row(9, chance: 101), row(12), row(18, daylight: false)])
+        let pair = try #require(OutingForecast(weather: weather, now: now, live: true)?.commuteStops)
+        #expect(pair.first?.probability == nil)
+        #expect(pair.last?.forecast == nil)
+        #expect(CommuteWidgetView(weather: weather, now: now, placeName: "QA", units: .fahrenheit, live: true) != nil)
+        #expect(CommuteWidgetView(weather: weather, now: now, placeName: "QA", units: .celsius, live: false) == nil)
+        #expect(CommuteWidgetView(weather: weather, now: at(8), placeName: "QA", units: .celsius, live: true) == nil)
+        let noon = sample(now, hours: [row(12)])
+        #expect(OutingForecast(weather: noon, now: now, live: true)?.commuteStops == nil)
+    }
+
+    @Test("端末の再取得がなくても、地点の0時、8時1分、18時1分と鮮度切れに表示を切り替える")
+    func widgetTransitions() throws {
+        for (clock, boundary) in [(7.75, at(8).addingTimeInterval(60)),
+                                  (17.75, at(18).addingTimeInterval(60)), (23.75, at(24))] {
+            let now = at(clock)
+            let weather = sample(now, hours: [row(8), row(18), row(32), row(42)])
+            let expiry = now.addingTimeInterval(3600)
+            #expect(OutingForecast.widgetTransitions(weather: weather, now: now) == [boundary, expiry])
+            #expect(OutingForecast.widgetTransitions(weather: weather, now: boundary) == [expiry])
+            #expect(OutingForecast.widgetTransitions(weather: weather, now: expiry).isEmpty)
+            let before = try #require(OutingForecast(weather: weather, now: now, live: true)?.commuteStops)
+            let after = try #require(OutingForecast(weather: weather, now: boundary, live: true)?.commuteStops)
+            #expect(before.map(\.tomorrow) != after.map(\.tomorrow))
+        }
     }
 
     @Test("夏時間終了日でも現地の朝8時を選ぶ")
@@ -132,7 +175,7 @@ struct OutingForecastTests {
         let forecast = try #require(NotificationService.morningForecast(for: weather, now: now, calendar: tokyo))
         #expect(forecast.firstSnow == at(7) && forecast.firstRain == nil)
         #expect(forecast.probability == 10)
-        #expect(forecast.message(place: "QA", calendar: tokyo).title == String(localized: "雪の予報です"))
+        #expect(forecast.message(place: "QA", calendar: tokyo, units: .celsius).title == String(localized: "雪の予報です"))
         #expect(NotificationService.canScheduleMorning(weather, now: now))
         #expect(!NotificationService.canScheduleMorning(weather, now: at(7)))
         #expect(!NotificationService.canScheduleMorning(weather, now: at(3)))
@@ -145,8 +188,61 @@ struct OutingForecastTests {
         let forecast = try #require(NotificationService.morningForecast(for: sample(now, hours: hours), now: now, calendar: tokyo))
         #expect(forecast.firstRain == at(12) && forecast.firstSnow == at(17))
         #expect(forecast.peak.firstInterval.start == at(18))
-        let message = forecast.message(place: "QA", calendar: tokyo)
+        let message = forecast.message(place: "QA", calendar: tokyo, units: .celsius)
         #expect(message.body.contains("QA") && message.body.contains("80%"))
         #expect(message.title == String(localized: "雨と雪の予報です"))
+    }
+
+    @Test("翌朝の通知は予約日の8時・18時を使い、端末の設定に合わせた単位を明示する")
+    func morningTemperatures() throws {
+        let now = at(13)
+        var weather = sample(now, hours: [row(18, 22)] + (31...37).map { row($0, $0 == 32 ? -2 : 12) })
+        weather.additionalMorningHours = (38...43).map { row($0, $0 == 42 ? 7 : 11) }
+        let forecast = try #require(NotificationService.morningForecast(for: weather, now: now, calendar: tokyo))
+        #expect(forecast.fireDate == at(31))
+        let metric = forecast.message(place: "QA", calendar: tokyo, units: .celsius).body
+        let imperial = forecast.message(place: "QA", calendar: tokyo, units: .fahrenheit).body
+        #expect(metric.contains("-2°C") && metric.contains("7°C"))
+        #expect(imperial.contains("28°F") && imperial.contains("45°F"))
+    }
+
+    @Test("地点と端末に時差がある場合や温度の欠測時にも元の傘予報は残す")
+    func morningTemperatureFallback() throws {
+        let now = at(6)
+        let hours = (7...19).map { row($0, chance: 60) }
+        for weather in [sample(now, hours: hours, zone: "America/New_York"),
+                        sample(now, hours: hours.filter { $0.date != at(18) } + [row(18, .nan)])] {
+            let forecast = try #require(NotificationService.morningForecast(for: weather, now: now, calendar: tokyo))
+            let message = forecast.message(place: "QA", calendar: tokyo, units: .celsius)
+            #expect(message.body.contains("60%"))
+            #expect(!message.body.contains("°"))
+            #expect(forecast.fireDate == at(7))
+        }
+    }
+
+    @Test("前夜に単位を変えても朝の雨の案内と予約時刻を維持し、違う地点・古い予報なら差し替えない")
+    func pendingMorningUnits() throws {
+        let now = at(22)
+        let weather = sample(now, hours: (31...43).map { row($0, 10, $0 == 38 ? .rain : .clear, chance: 70) })
+        let forecast = try #require(NotificationService.morningForecast(for: weather, now: now, calendar: tokyo))
+        let before = forecast.message(place: "QA", calendar: tokyo, units: .celsius)
+        let content = UNMutableNotificationContent()
+        content.title = before.title
+        content.body = before.body
+        let components = tokyo.dateComponents([.year, .month, .day, .hour, .minute], from: forecast.fireDate)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        let request = UNNotificationRequest(identifier: NotificationService.morningAlertID, content: content, trigger: trigger)
+        func replace(_ name: String, at date: Date) -> UNNotificationRequest? {
+            NotificationService.replacingMorningUnits(in: request, weather: weather, placeName: name,
+                                                       units: .fahrenheit, now: date, calendar: tokyo)
+        }
+        let updated = try #require(replace("QA", at: now))
+        #expect(updated.identifier == request.identifier)
+        #expect((updated.trigger as? UNCalendarNotificationTrigger)?.dateComponents == components)
+        #expect(updated.content.title == before.title)
+        #expect(updated.content.body == before.body.replacingOccurrences(of: "10°C", with: "50°F"))
+        #expect(request.content.body == before.body)
+        #expect(replace("Other", at: now) == nil)
+        #expect(replace("QA", at: at(23)) == nil)
     }
 }

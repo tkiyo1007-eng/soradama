@@ -715,6 +715,13 @@ final class WeatherViewModel {
         if isolatedWeatherQA { return }
         #endif
         SharedStore.saveUnits(newUnits)
+        rainPlan.refreshMorningUnits(newUnits) { [weak self] in
+            guard let self, self.morningAlertsEnabled, self.units == newUnits, self.sharedHomeMatches,
+                  !self.needsPrimaryLocation, !self.showsLastKnownLocation, !self.refreshingLocation,
+                  !self.cachedBundleIDs.contains(self.primaryPlace.id), self.errors[self.primaryPlace.id] == nil,
+                  let weather = self.bundles[self.primaryPlace.id] else { return nil }
+            return (weather, self.primaryPlace.name)
+        }
         PhoneWatchSyncService.shared.sync(place: primaryPlace, units: newUnits)
         WidgetCenter.shared.reloadAllTimelines()
         Haptics.selection()

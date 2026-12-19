@@ -41,8 +41,14 @@ struct WeatherTimelineProvider: TimelineProvider {
         Task {
             let entry = await makeEntry()
             let deadline = entry.cachedDeadline ?? entry.weather?.displayDeadline
-            let entries = WeatherSnapshotCache.timelineEntries(current: entry, at: entry.date, expires: deadline) { date in
+            var entries = WeatherSnapshotCache.timelineEntries(current: entry, at: entry.date, expires: deadline) { date in
                 WeatherEntry(date: date, placeName: entry.placeName, weather: nil, cachedWeatherTime: nil)
+            }
+            if context.family == .systemMedium, !entry.isCached, let weather = entry.weather, let deadline {
+                let transitions = OutingForecast.widgetTransitions(weather: weather, now: entry.date)
+                    .filter { $0 < deadline }
+                    .map { WeatherEntry(date: $0, placeName: entry.placeName, weather: weather, cachedWeatherTime: nil) }
+                entries.insert(contentsOf: transitions, at: 1)
             }
             // 30 分ごとに更新
             let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
@@ -95,7 +101,7 @@ struct AuroraWeatherWidget: Widget {
             AuroraWeatherWidgetView(entry: entry)
         }
         .configurationDisplayName("現在の天気")
-        .description("選択中の地点の天気と気温をひと目で。")
+        .description("今の天気と気温。中サイズでは朝8時と帰りの18時の気温や降水確率も見られます。")
         .supportedFamilies([
             .systemSmall, .systemMedium,
             .accessoryCircular, .accessoryRectangular, .accessoryInline,
@@ -142,7 +148,17 @@ struct AuroraWeatherWidgetView: View {
     }
 
     var body: some View {
-        content
+        Group {
+            if family == .systemMedium, let weather = entry.weather,
+               let commute = CommuteWidgetView(weather: weather, now: entry.date, placeName: entry.placeName,
+                                               units: SharedStore.units(), live: !entry.isCached) {
+                commute
+            } else {
+                content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(accessibilityText))
+            }
+        }
             .containerBackground(for: .widget) {
                 if isAccessory {
                     AccessoryWidgetBackground()
@@ -162,8 +178,6 @@ struct AuroraWeatherWidgetView: View {
                     .overlay(.black.opacity(0.28))
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(accessibilityText))
     }
 
     @ViewBuilder

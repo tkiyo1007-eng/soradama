@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "ja",
   "strings": {
+    "天気の対象日時": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Weather data time"}}}},
+    "予報": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Forecast"}}}},
+    "8時は%@、18時は%@。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%1$@ at 8 AM and %2$@ at 6 PM."}}}},
+    "この日の空玉を開きます": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Opens this day’s orb."}}}},
+    "記録した予報": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved forecasts"}}}},
+    "昨日": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Yesterday"}}}},
     "明日": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Tomorrow"}}}},
     "%@は雪。滑りにくい靴で。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ looks snowy. Wear shoes with good grip."}}}},
     "%@は雨。濡れにくい靴で。": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ looks wet. Wear waterproof shoes."}}}},

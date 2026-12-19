@@ -35,7 +35,8 @@ struct ContentView: View {
     /// 節気・満月・連続記録の節目だけに出す、画面いっぱいのお祝い
     @State private var celebration: OrbRecordResult?
     @State private var orbCollectionOpenedAt: Date?
-    /// シートを閉じてから依頼するまでの待機を識別し、途中のバックグラウンド移行で無効化する。
+    @State private var forecastReading = ForecastReading()
+    /// 依頼までの待機を識別し、次の操作が始まったら無効化する。
     @State private var reviewPromptToken: UUID?
     private let reviewPromptPolicy = ReviewPromptPolicy()
     /// 期間限定の季節演出。日付の変化に追随させ、子の画面へ環境値で渡す。
@@ -69,7 +70,26 @@ struct ContentView: View {
 
     private var showsMainScreen: Bool { hasSeenOnboarding || isIsolatedPresentation }
 
+    /// 先読みされた隣のページや、更新失敗時に残っている前回の予報は対象外。
+    private var forecastReviewPageID: String? {
+        let id = viewModel.selectionID
+        let now = Date()
+        guard !isIsolatedPresentation, hasSeenOnboarding, scenePhase == .active,
+              activeSheet == nil, celebration == nil,
+              !viewModel.cachedBundleIDs.contains(id), !viewModel.loadingIDs.contains(id),
+              viewModel.errors[id] == nil, !viewModel.refreshingLocation,
+              let place = viewModel.pages.first(where: { $0.id == id }),
+              !(place.isCurrentLocation && viewModel.showsLastKnownLocation),
+              let weather = viewModel.backgroundBundle(at: now),
+              now.timeIntervalSince(weather.fetchedAt) < 3600 else { return nil }
+        var calendar = Calendar.current
+        calendar.timeZone = weather.timeZone
+        let hours = HourlyForecastCard.columnsForDisplay(weather.hours, now: now, calendar: calendar)
+        return hours.contains(where: { $0.hasKnownDaylight && $0.temperature.isFinite }) ? id : nil
+    }
+
     var body: some View {
+        let forecastID = forecastReviewPageID
         ZStack {
             let background = viewModel.backgroundBundle
             WeatherSkyBackground(weather: background, winterHome: showsMainScreen && seasonal.isWinterHome,
@@ -94,7 +114,14 @@ struct ContentView: View {
                         }, onOpenCollection: {
                             Haptics.selection()
                             activeSheet = .todayOrb
-                        }, onChoosePlace: { activeSheet = .search }, orbStore: orbStore)
+                        }, onChoosePlace: { activeSheet = .search }, onForecastPosition: { position in
+                            guard place.id == viewModel.selectionID else { return }
+                            if position != .top { reviewPromptToken = nil }
+                            guard place.id == forecastReviewPageID else { return }
+                            if forecastReading.finished(at: position) {
+                                scheduleReview(forecastID: place.id)
+                            }
+                        }, orbStore: orbStore)
                             .environment(\.skyMotionAllowed, permitsMotion && activeSheet == nil && celebration == nil &&
                                          viewModel.selectionID == place.id)
                             .tag(place.id)
@@ -162,6 +189,21 @@ struct ContentView: View {
         }
         .environment(\.skyMotionAllowed, permitsMotion)
         .environment(\.skyMotionLimited, budget.limited)
+        .task(id: forecastID) {
+            guard let forecastID else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            if !Task.isCancelled, forecastID == forecastReviewPageID {
+                reviewPromptPolicy.recordForecastView()
+            }
+        }
+        .onChange(of: forecastID) { previous, _ in
+            forecastReading = ForecastReading()
+            if previous != nil { reviewPromptToken = nil }
+        }
+        .onChange(of: activeSheet) { _, sheet in
+            if sheet != nil { reviewPromptToken = nil }
+        }
+        .onDisappear { reviewPromptToken = nil }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             budget = SkyMotionBudget()
         }
@@ -176,6 +218,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: viewModel.selectionID) { _, newID in
+            reviewPromptToken = nil
             guard !isIsolatedPresentation else { return }
             Haptics.selection()
             Task { await viewModel.ensureLoaded(newID) }
@@ -234,8 +277,7 @@ struct ContentView: View {
         }
     }
 
-    /// 起動直後には出さず、利用者がコレクションを自分で開いて見終えた後だけ依頼する。
-    /// バックグラウンド中や別シートへ移った場合は、その日の依頼を静かに見送る。
+    /// コレクションを自分で開いて見終えた場合の依頼。
     private func requestReviewAfterCollectionIfNeeded() {
         guard !isIsolatedPresentation else { return }
         // 共通sheetのonDismissから呼ばれるため、検索・設定・壁紙を閉じただけなら
@@ -244,24 +286,29 @@ struct ContentView: View {
         orbCollectionOpenedAt = nil
         let viewedLongEnough = Date().timeIntervalSince(openedAt) >= 3
         guard viewedLongEnough else { return }
+        scheduleReview()
+    }
 
+    private func scheduleReview(forecastID: String? = nil) {
         let token = UUID()
         reviewPromptToken = token
         Task { @MainActor in
-            // シートを閉じた直後の操作を遮らないよう、メイン画面へ戻ってから少し待つ。
-            try? await Task.sleep(for: .seconds(2))
+            // ホームに戻った後、他の操作を続ける人の邪魔にならないよう少し待つ。
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard reviewPromptToken == token,
+                  !isIsolatedPresentation,
                   scenePhase == .active,
                   hasSeenOnboarding,
                   activeSheet == nil,
-                  celebration == nil,
-                  reviewPromptPolicy.reserveIfEligible(
-                      todayOrb: orbStore.orb(for: Date()),
-                      streak: orbStore.streak
-                  ) else {
-                return
-            }
+                  celebration == nil else { return }
             reviewPromptToken = nil
+            let todayOrb = orbStore.orb(for: Date())
+            if let forecastID {
+                guard forecastID == forecastReviewPageID,
+                      reviewPromptPolicy.reserveAfterForecast(todayOrb: todayOrb) else { return }
+            } else {
+                guard reviewPromptPolicy.reserveIfEligible(todayOrb: todayOrb, streak: orbStore.streak) else { return }
+            }
             requestReview()
         }
     }

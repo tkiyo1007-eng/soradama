@@ -27,6 +27,24 @@ final class RainAlertPlan {
         !paused && revision == morningRevision
     }
 
+    func refreshMorningUnits(_ units: UnitSystem, home: @escaping () -> (WeatherBundle, String)?) {
+        guard !paused, let defaults, defaults.bool(forKey: "aurora.morningAlerts") else { return }
+        let revision = morningRevision
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let requests = await center.pendingNotificationRequests()
+            // 予約を読む間に地点・設定・予報が変わっていれば、後の操作を優先する。
+            guard canRefreshMorning(since: revision), defaults.bool(forKey: "aurora.morningAlerts"),
+                  SharedStore.units() == units, let (weather, name) = home(),
+                  let pending = requests.first(where: { $0.identifier == NotificationService.morningAlertID }),
+                  let replacement = NotificationService.replacingMorningUnits(
+                    in: pending, weather: weather, placeName: name, units: units, now: .now, calendar: .current
+                  ) else { return }
+            // 同じ ID で差し替える。既存の雨の案内は先に取り消さない。
+            try? await center.add(replacement)
+        }
+    }
+
     struct Window: Equatable {
         let start: Date
         let end: Date
@@ -165,9 +183,10 @@ struct NotificationService {
         let peak: PrecipitationProbability.Peak
         let firstRain: Date?
         let firstSnow: Date?
+        let temperatures: (morning: Double, evening: Double)?
         var probability: Double { peak.probability }
 
-        func message(place: String, calendar: Calendar) -> (title: String, body: String) {
+        func message(place: String, calendar: Calendar, units: UnitSystem) -> (title: String, body: String) {
             let zone = calendar.timeZone
             let title: String
             let detail: String
@@ -195,7 +214,15 @@ struct NotificationService {
             }
             let maximum = Int(probability.rounded())
             let summary = String(localized: "\(place)の降水確率は、端末時刻の7時から19時まで最大\(maximum)%です。")
-            return (title, [detail, summary].filter { !$0.isEmpty }.joined(separator: " "))
+            var lines = [detail, summary]
+            if let temperatures,
+               let morning = units.roundedTemperature(temperatures.morning),
+               let evening = units.roundedTemperature(temperatures.evening) {
+                let start = "\(morning)\(units.suffix)"
+                let end = "\(evening)\(units.suffix)"
+                lines.append(String(localized: "8時は\(start)、18時は\(end)。"))
+            }
+            return (title, lines.filter { !$0.isEmpty }.joined(separator: " "))
         }
     }
 
@@ -208,13 +235,44 @@ struct NotificationService {
         guard let peak = PrecipitationProbability.peak(hours: hours, from: fire, until: end) else { return nil }
         // 天気コードはその時刻、降水確率はその直前の1時間。19時の天気は含めない。
         let daytime = HourForecast.orderedUnique(hours).filter { fire <= $0.date && $0.date < end }
+        // 朝の通知は端末時刻、外出予報は地点時刻。両方の時計が一致する日だけ気温を添える。
+        func temperature(at hour: Int) -> Double? {
+            guard let zone = TimeZone(identifier: weather.timeZoneID),
+                  let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: fire, matchingPolicy: .strict),
+                  zone.secondsFromGMT(for: date) == calendar.timeZone.secondsFromGMT(for: date)
+            else { return nil }
+            return daytime.first { $0.date == date && $0.usableForOuting }?.temperature
+        }
+        let temperatures: (morning: Double, evening: Double)?
+        if let morning = temperature(at: 8), let evening = temperature(at: 18) {
+            temperatures = (morning, evening)
+        } else {
+            temperatures = nil
+        }
         return MorningForecast(fireDate: fire, peak: peak,
                                firstRain: daytime.first { !$0.kind.isDry && $0.kind != .snow }?.date,
-                               firstSnow: daytime.first { $0.kind == .snow }?.date)
+                               firstSnow: daytime.first { $0.kind == .snow }?.date,
+                               temperatures: temperatures)
     }
 
     static func canScheduleMorning(_ weather: WeatherBundle, now: Date) -> Bool {
         weather.canDisplay(at: now) && now.timeIntervalSince(weather.fetchedAt) < 3600
+    }
+
+    /// 予約済みの予報と一致するときだけ、本文の気温を換算する。配信時刻や雨の案内は変えない。
+    static func replacingMorningUnits(in pending: UNNotificationRequest, weather: WeatherBundle, placeName: String,
+                                      units: UnitSystem, now: Date, calendar: Calendar) -> UNNotificationRequest? {
+        guard pending.identifier == morningAlertID,
+              let trigger = pending.trigger as? UNCalendarNotificationTrigger, !trigger.repeats,
+              canScheduleMorning(weather, now: now),
+              let forecast = morningForecast(for: weather, now: now, calendar: calendar), forecast.temperatures != nil,
+              calendar.date(from: trigger.dateComponents) == forecast.fireDate else { return nil }
+        let previous = forecast.message(place: placeName, calendar: calendar,
+                                        units: units == .celsius ? .fahrenheit : .celsius)
+        guard pending.content.title == previous.title, pending.content.body == previous.body,
+              let content = pending.content.mutableCopy() as? UNMutableNotificationContent else { return nil }
+        content.body = forecast.message(place: placeName, calendar: calendar, units: units).body
+        return UNNotificationRequest(identifier: morningAlertID, content: content, trigger: trigger)
     }
 
     fileprivate func scheduleMorningUmbrella(for weather: WeatherBundle, placeName: String) {
@@ -225,7 +283,7 @@ struct NotificationService {
         guard Self.canScheduleMorning(weather, now: now),
               let forecast = Self.morningForecast(for: weather, now: now, calendar: calendar) else { return }
         let fireDate = forecast.fireDate
-        let message = forecast.message(place: placeName, calendar: calendar)
+        let message = forecast.message(place: placeName, calendar: calendar, units: SharedStore.units())
         let content = UNMutableNotificationContent()
         content.title = message.title
         content.body = message.body

@@ -3,6 +3,63 @@ import Foundation
 @testable import AuroraWeather
 
 struct GrowthEngagementTests {
+    @Test("時間別を3秒以上読んで先頭へ戻ったときだけ、一度だけ完了する")
+    func hourlyReadingNeedsVisibleTimeAndReturnToTop() {
+        let start = ContinuousClock.Instant.now
+        var reading = ForecastReading()
+        func moved(_ position: ForecastReading.Position, _ seconds: Int) -> Bool {
+            reading.finished(at: position, now: start + .seconds(seconds))
+        }
+        #expect(!moved(.top, 0))
+        #expect(!moved(.hourly, 0))
+        #expect(!moved(.other, 2))
+        #expect(!moved(.top, 8))
+        #expect(!moved(.hourly, 9))
+        #expect(!moved(.other, 12))
+        #expect(moved(.top, 13))
+        #expect(!moved(.top, 14))
+    }
+
+    @Test("予報の閲覧は端末の別々の3日で成立し、同日の再起動や時計の逆行では増えない")
+    func distinctForecastDays() throws {
+        let defaults = Self.makeDefaults()
+        func visit(_ key: String) throws -> ReviewPromptPolicy {
+            let date = try #require(Self.orb(dateKey: key).date)
+            let policy = ReviewPromptPolicy(defaults: defaults, currentVersion: "1", now: { date })
+            policy.recordForecastView()
+            return policy
+        }
+        for key in ["2026-10-10", "2026-10-10", "2026-10-09", "2026-10-15"] {
+            let policy = try visit(key)
+            #expect(!policy.reserveAfterForecast(todayOrb: nil))
+        }
+        let policy = try visit("2026-10-20")
+        let reversed = try visit("2026-10-19")
+        #expect(!reversed.reserveAfterForecast(todayOrb: nil))
+        #expect(!policy.reserveAfterForecast(todayOrb: Self.orb(isMilestone: true)))
+        #expect(!policy.reserveAfterForecast(todayOrb: Self.orb(dateKey: "2026-02-04")))
+        #expect(!policy.reserveAfterForecast(todayOrb: Self.orb(dateKey: "2026-09-26", timeOfDay: .night)))
+        #expect(policy.reserveAfterForecast(todayOrb: nil))
+        #expect(!policy.reserveAfterForecast(todayOrb: nil))
+        #expect(!policy.reserveIfEligible(todayOrb: Self.orb(), streak: 3))
+    }
+
+    @Test("予報でも当日の閲覧が必要で、コレクションでの依頼から120日は待つ")
+    func forecastRespectsCollectionCooldown() throws {
+        let defaults = Self.makeDefaults()
+        let start = try #require(Self.orb().date)
+        let first = ReviewPromptPolicy(defaults: defaults, currentVersion: "1", now: { start })
+        #expect(first.reserveIfEligible(todayOrb: Self.orb(), streak: 2))
+        for day in [0, 1, 119, 120] {
+            let date = start.addingTimeInterval(Double(day) * 86_400)
+            let policy = ReviewPromptPolicy(defaults: defaults, currentVersion: "2", now: { date })
+            let orb = Self.orb(dateKey: DailyOrb.key(for: date))
+            #expect(!policy.reserveAfterForecast(todayOrb: orb))
+            policy.recordForecastView()
+            #expect(policy.reserveAfterForecast(todayOrb: orb) == (day == 120))
+        }
+    }
+
     @Test("今日の空玉がない日と2日未満では評価依頼を予約しない")
     func reviewPromptRequiresTodayOrbAndStreak() {
         let defaults = Self.makeDefaults()

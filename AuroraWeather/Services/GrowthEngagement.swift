@@ -100,12 +100,35 @@ enum OrbRecordingGuidePresentation: Equatable {
     }
 }
 
-/// 評価依頼は、使い始めではなく「空を集める習慣」ができた成功直後だけ候補にする。
+/// 時間別予報をしばらく読み、先頭に戻ったときだけ閲覧完了とする。
+/// 場所の変更やバックグラウンド移行をまたいで閲覧時間を足さない。
+struct ForecastReading {
+    enum Position { case top, hourly, other }
+
+    private var started: ContinuousClock.Instant?
+    private var readHourly = false
+
+    mutating func finished(at position: Position, now: ContinuousClock.Instant = .now) -> Bool {
+        if position == .hourly {
+            started = started ?? now
+            return false
+        }
+        if let started, now - started >= .seconds(3) { readHourly = true }
+        started = nil
+        guard position == .top else { return false }
+        defer { readHourly = false }
+        return readHourly
+    }
+}
+
+/// コレクションと時間別予報で依頼の上限を共有する。
 /// StoreKit側の表示回数制限に加え、アプリ側でも同一バージョン1回・120日間隔に抑える。
 struct ReviewPromptPolicy {
     static let minimumStreak = 2
+    static let minimumForecastDays = 3
     static let cooldown: TimeInterval = 120 * 24 * 60 * 60
 
+    private static let forecastDaysKey = "soradama.reviewPrompt.forecastDays"
     private static let lastRequestedVersionKey = "soradama.reviewPrompt.lastRequestedVersion"
     private static let lastRequestedDateKey = "soradama.reviewPrompt.lastRequestedDate"
 
@@ -125,24 +148,39 @@ struct ReviewPromptPolicy {
         self.now = now
     }
 
-    /// コレクションで今日の空玉を眺め終えたときに呼ぶ。
-    /// 今日の空玉があり、2日以上続けて集めていて、お祝いの演出が出る日(節目・節気・満月)でなければ候補にする。
-    /// その日の何回目の起動かは問わない。条件を満たした最初の呼び出しだけを予約し、二重発火を防ぐ。
+    /// 端末の暦で数え、日付の逆行や同日の地点切り替えは加算しない。
+    /// 端末内に残すのは最後の1日と、3を上限にした日数だけ。
+    func recordForecastView() {
+        let today = DailyOrb.key(for: now())
+        let previous = defaults.dictionary(forKey: Self.forecastDaysKey)
+        guard today > (previous?["day"] as? String ?? "") else { return }
+        let count = min(Self.minimumForecastDays, max(0, previous?["count"] as? Int ?? 0))
+        defaults.set(["day": today, "count": min(Self.minimumForecastDays, count + 1)],
+                     forKey: Self.forecastDaysKey)
+    }
+
+    func reserveAfterForecast(todayOrb: DailyOrb?) -> Bool {
+        let date = now()
+        guard let days = defaults.dictionary(forKey: Self.forecastDaysKey),
+              days["day"] as? String == DailyOrb.key(for: date),
+              days["count"] as? Int == Self.minimumForecastDays else { return false }
+        if todayOrb == nil, SolarTerm.on(date) != nil || MoonPhase.on(date) == .fullMoon { return false }
+        return reserve(todayOrb: todayOrb, requestDate: date)
+    }
+
+    /// 従来のコレクション経由の条件は変更しない。
     @discardableResult
     func reserveIfEligible(todayOrb: DailyOrb?, streak: Int) -> Bool {
-        guard let todayOrb,
-              streak >= Self.minimumStreak,
-              !todayOrb.isMilestone,
-              todayOrb.solarTerm == nil,
-              todayOrb.moonPhase != .fullMoon else {
-            return false
-        }
+        guard let todayOrb, streak >= Self.minimumStreak else { return false }
+        return reserve(todayOrb: todayOrb, requestDate: now())
+    }
 
+    private func reserve(todayOrb: DailyOrb?, requestDate: Date) -> Bool {
+        if let todayOrb, todayOrb.isMilestone || todayOrb.isSpecialDay { return false }
         guard defaults.string(forKey: Self.lastRequestedVersionKey) != currentVersion else {
             return false
         }
 
-        let requestDate = now()
         if let previousDate = defaults.object(forKey: Self.lastRequestedDateKey) as? Date,
            requestDate.timeIntervalSince(previousDate) < Self.cooldown {
             // 端末時計が巻き戻った場合も負の経過時間になるため、保守的に抑止される。

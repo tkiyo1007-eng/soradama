@@ -7,6 +7,7 @@ struct WeatherPageView: View {
     let onOpenCollection: () -> Void
     let onChoosePlace: (() -> Void)?
     let onOpenRadar: () -> Void
+    let onForecastPosition: (ForecastReading.Position) -> Void
     private let orbStore: OrbStore
 
     @State private var hourlyFocus: HourlyForecastCard.FocusRequest?
@@ -25,6 +26,7 @@ struct WeatherPageView: View {
         onOpenRadar: @escaping () -> Void,
         onOpenCollection: @escaping () -> Void = {},
         onChoosePlace: (() -> Void)? = nil,
+        onForecastPosition: @escaping (ForecastReading.Position) -> Void = { _ in },
         orbStore: OrbStore = .shared
     ) {
         self.place = place
@@ -32,6 +34,7 @@ struct WeatherPageView: View {
         self.onChoosePlace = onChoosePlace
         self.onOpenRadar = onOpenRadar
         self.onOpenCollection = onOpenCollection
+        self.onForecastPosition = onForecastPosition
         self.orbStore = orbStore
     }
 
@@ -290,6 +293,7 @@ struct WeatherPageView: View {
                 .padding(.horizontal, 16)
             }
             .padding(.bottom, 30)
+            .coordinateSpace(name: "forecastContent")
         }
         .accessibilityIdentifier("weather.content")
         .coordinateSpace(name: "weatherScroll")
@@ -319,6 +323,18 @@ struct WeatherPageView: View {
         }
         HourlyForecastCard(weather: weather, degrees: viewModel.degrees, now: now,
                                   focusRequest: invalidRequest == nil ? hourlyFocus : nil, live: live)
+            // 先頭で偶然見えているだけの時間列や、通り過ぎたカードは数えない。
+            // スクロール量そのものは状態にせず、区間が変わった時だけ通知する。
+            .onGeometryChange(for: ForecastReading.Position.self) { proxy in
+                let offset = proxy.frame(in: .named("forecastContent")).minY
+                    - proxy.frame(in: .named("weatherScroll")).minY
+                if offset <= 8 { return .top }
+                guard offset >= 100, let viewport = proxy.bounds(of: .scrollView(axis: .vertical)) else { return .other }
+                let visible = viewport.intersection(CGRect(origin: .zero, size: proxy.size))
+                return visible.height >= min(viewport.height, proxy.size.height) * 0.6 ? .hourly : .other
+            } action: { position in
+                onForecastPosition(position)
+            }
             .onChange(of: invalidRequest, initial: true) { _, invalid in
                 // 元の予報に戻っても、以前の選択を復活させない。
                 if let invalid, hourlyFocus == invalid { hourlyFocus = nil }
