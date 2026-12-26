@@ -266,9 +266,16 @@ struct WeatherBundle: Codable {
     }
     var rainIntensity: RainIntensity?
 
+    // 判断が分かれた現在値だけに印を付ける。従来の kind は旧版でも読める値に保ち、
+    // 日別の空玉コレクションや時間別予報に「雨か雪」の種類を増やさない。
+    var rainOrSnow: Bool?
+    var isRainOrSnow: Bool { rainOrSnow == true && (kind == .rain || kind == .drizzle) }
+    var currentLabel: String { isRainOrSnow ? String(localized: "雨か雪") : kind.label }
+    var currentSymbolName: String { isRainOrSnow ? "cloud.sleet.fill" : kind.symbolName(isDay: isDay) }
+
     private enum CodingKeys: String, CodingKey {
         case fetchedAt, timeZoneID, temperature, apparentTemperature, kind, isDay, humidity
-        case windSpeed, windDirection, pressure, uvIndex, visibility, sunrise, sunset, hours, days
+        case windSpeed, windDirection, pressure, uvIndex, visibility, sunrise, sunset, hours, days, rainOrSnow
     }
 
     /// キャッシュが日をまたいでも「昨日」を今日として扱わない。

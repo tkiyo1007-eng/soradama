@@ -1,0 +1,9 @@
+{
+  "name": "空玉（そらだま）",
+  "subtitle": "天気予報と雨雲レーダー｜気温・降水確率を1時間ごとに",
+  "keywords": "気象,降水,降雪,降水量,雨量,雨の時間,雨通知,雨予報,雪予報,傘予報,服装,通勤,週間,10日間,現在地,体感温度,風速,湿度,気圧,紫外線,洗濯指数,ウィジェット,ロック画面,カレンダー",
+  "whatsNew": {
+    "ja": "雪が降っているのに、空玉では「霧雨」。\nそんな声をいただき、寒い日の雨と雪の見分け方を見直しました。\n\n日本で気温が0〜3℃のとき、霧雨や弱い雨の予報でも、気温と湿度から雪の可能性が高ければ「雪」、判断が難しければ「雨か雪」と表示します。",
+    "en-US": "Snow outside, but drizzle on your screen? In Japan, when it’s 0–3°C and the forecast calls for drizzle or light rain, Soradama now checks the temperature and humidity together. You’ll see “Snow” when snow is likely and “Rain or snow” when it could go either way."
+  }
+}

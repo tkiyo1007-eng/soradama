@@ -97,8 +97,9 @@
     "%@〜%@は傘を": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bring an umbrella from %1$@ to %2$@"}}}},
     "%@〜%@は折りたたみ傘を": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pack a small umbrella for %1$@ to %2$@"}}}},
     "雨の予報。傘を忘れずに": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain forecast. Take an umbrella."}}}},
+    "雨か雪の予報。雨具を忘れずに": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain or snow. Bring rain gear."}}}},
     "霧雨の予報。雨具を忘れずに": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Drizzle forecast. Bring rain gear."}}}},
-    "雪の予報。濡れにくい靴で": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Snow forecast. Wear waterproof shoes."}}}},
+    "雪の予報。傘かフード付きの上着を": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Snow expected. Take an umbrella or a hooded coat."}}}},
     "雷雨の予報。外出は慎重に": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Thunderstorms forecast. Take care if you go out."}}}},
     "降水確率は低め。いちばん高いのは%@〜%@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Low chance of rain or snow, highest from %1$@ to %2$@"}}}},
     "折りたたみ傘があると安心": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Pack a small umbrella just in case"}}}},
@@ -5369,6 +5370,7 @@
         }
       }
     },
+    "雨か雪": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain or snow"}}}},
     "霧雨": {
       "localizations": {
         "en": {

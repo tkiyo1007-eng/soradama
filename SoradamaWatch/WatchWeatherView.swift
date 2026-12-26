@@ -279,9 +279,9 @@ struct WatchWeatherView: View {
             Text(degrees(weather.temperature))
                 .font(.system(size: 46, weight: .light))
             HStack(spacing: 5) {
-                WeatherIconView(kind: weather.kind, isDay: weather.isDay)
+                WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
                     .frame(width: 16, height: 16)
-                Text(weather.kind.label)
+                Text(weather.currentLabel)
             }
             .font(.footnote)
             Text("最高 \(degrees(weather.todayMax))  最低 \(degrees(weather.todayMin))")

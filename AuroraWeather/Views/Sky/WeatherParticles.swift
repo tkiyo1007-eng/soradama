@@ -7,6 +7,7 @@ struct WeatherParticles: View {
     var staticTime: TimeInterval?
     var snowCount = 80
     var rainIntensity: WeatherBundle.RainIntensity?
+    var rainOrSnow = false
     var wind = 0.0
     var lens: CGRect?
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -67,13 +68,14 @@ struct WeatherParticles: View {
         Canvas { context, size in
             guard size.width > 0, size.height > 0 else { return }
             let total = min(Self.seeds.count, limited ? count * 2 / 3 : count)
-            let snow = kind == .snow
-            let drizzle = kind == .drizzle
+            let drizzle = kind == .drizzle || rainOrSnow
             let light = drizzle || rainIntensity == .light
             let slope = wind * 0.46 + 0.018 * sin(time * 0.73)
             // Batch strokes by depth instead of creating a path and changing
             // graphics state for every drop. Near flakes occasionally cross the lens.
             for layer in 0..<3 {
+                // 「雨か雪」では中景だけ雪にし、描画のレイヤー数と粒の総数を増やさない。
+                let snow = kind == .snow || (rainOrSnow && layer == 1)
                 let depth = Double(layer) / 2
                 // ホームの短い風景内で、手前の雨筋が一瞬で通り抜けないようにする。
                 let rainSpeed = (light ? 135.0 : 235.0) + depth * (light ? 165.0 : 330.0)

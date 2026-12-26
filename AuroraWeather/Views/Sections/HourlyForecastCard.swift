@@ -72,6 +72,13 @@ struct HourlyForecastCard: View {
         }
     }
 
+    func showsForecastTime(for hour: HourForecast) -> Bool {
+        live && weather.timeZoneID == "Asia/Tokyo" && (weather.kind == .snow || weather.isRainOrSnow)
+            && (hour.kind == .rain || hour.kind == .drizzle)
+            && forecastCalendar.isDate(weather.fetchedAt, equalTo: hour.date, toGranularity: .hour)
+            && weather.canDisplay(at: now)
+    }
+
     static func accessibilityTimeLabel(
         isCurrentHour: Bool,
         date: Date,
@@ -189,7 +196,9 @@ struct HourlyForecastCard: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(Array(displayedHours.enumerated()), id: \.element.date) { index, hour in
-                                let isNow = index == currentHourIndex
+                                // 雨雪の判定が現在値と違う場合は「今」ではなく元の予報時刻を示す。
+                                // その時刻の気温と天気を一組で残し、読み上げも同じ時刻にそろえる。
+                                let isNow = index == currentHourIndex && !showsForecastTime(for: hour)
                                 let marker = markers[hour.date]
                                 let amount = amounts[hour.date]
                                 let offset = offsets[index]

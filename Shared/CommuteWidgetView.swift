@@ -37,10 +37,10 @@ struct CommuteWidgetView: View {
                     HStack(spacing: 4) {
                         Text(verbatim: units.degrees(weather.temperature))
                             .font(.system(size: 31, weight: .light, design: .rounded))
-                        WeatherIconView(kind: weather.kind, isDay: weather.isDay)
+                        WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
                             .frame(width: 22, height: 22)
                     }
-                    Text(verbatim: weather.kind.label)
+                    Text(verbatim: weather.currentLabel)
                         .font(.caption.weight(.medium))
                         .lineLimit(2)
                 }
@@ -95,7 +95,7 @@ struct CommuteWidgetView: View {
     private var accessibilityText: String {
         let date = ForecastTimeLabels.dateTime(weather.fetchedAt, in: weather.timeZone, locale: locale)
         let timestamp = String(localized: "天気の対象日時") + ": " + date
-        var parts = [placeName, weather.kind.label, units.degrees(weather.temperature), timestamp]
+        var parts = [placeName, weather.currentLabel, units.degrees(weather.temperature), timestamp]
         for stop in stops {
             parts.append(heading(stop))
             guard let forecast = stop.forecast else {

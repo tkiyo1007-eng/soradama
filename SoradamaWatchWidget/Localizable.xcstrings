@@ -1237,6 +1237,7 @@
         }
       }
     },
+    "雨か雪": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rain or snow"}}}},
     "霧雨": {
       "localizations": {
         "en": {

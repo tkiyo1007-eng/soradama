@@ -120,7 +120,7 @@ struct AuroraWeatherWidgetView: View {
     private var isDay: Bool { entry.weather?.isDay ?? true }
 
     private var weatherStatusText: String {
-        entry.weather == nil ? String(localized: "取得できません") : kind.label
+        entry.weather?.currentLabel ?? String(localized: "取得できません")
     }
 
     private var accessibilityText: String {
@@ -128,7 +128,7 @@ struct AuroraWeatherWidgetView: View {
             return String(localized: "\(entry.placeName)、天気を取得できません")
         }
         let currentConditions = String(
-            localized: "\(entry.placeName)、\(weather.kind.label)、\(degrees(weather.temperature))"
+            localized: "\(entry.placeName)、\(weather.currentLabel)、\(degrees(weather.temperature))"
         )
         let partial = family == .systemMedium && hourSample(weather).contains(where: { !$0.hasKnownDaylight })
             ? " · " + String(localized: "時間別の一部を表示できません") : ""
@@ -200,13 +200,20 @@ struct AuroraWeatherWidgetView: View {
 
     @ViewBuilder
     private var inlineView: some View {
-        if entry.weather == nil {
-            Text("そらだま --°")
-        } else {
+        if let weather = entry.weather {
             Label(
-                "\(degrees(entry.weather?.temperature)) \(kind.label)",
-                systemImage: entry.isCached ? "clock.arrow.circlepath" : kind.symbolName(isDay: isDay)
+                "\(degrees(weather.temperature)) \(weather.currentLabel)",
+                systemImage: entry.isCached ? "clock.arrow.circlepath" : weather.currentSymbolName
             )
+        } else {
+            Text("そらだま --°")
+        }
+    }
+
+    @ViewBuilder
+    private var currentIcon: some View {
+        if let weather = entry.weather {
+            WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
         }
     }
 
@@ -219,7 +226,7 @@ struct AuroraWeatherWidgetView: View {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 13, weight: .semibold))
             } else {
-                WeatherIconView(kind: kind, isDay: isDay)
+                currentIcon
                     .frame(width: 16, height: 16)
             }
             Text(degrees(entry.weather?.temperature))
@@ -243,7 +250,7 @@ struct AuroraWeatherWidgetView: View {
             .opacity(0.8)
             HStack(spacing: 5) {
                 if entry.weather != nil {
-                    WeatherIconView(kind: kind, isDay: isDay)
+                    currentIcon
                         .frame(width: 14, height: 14)
                 }
                 Text(degrees(entry.weather?.temperature))
@@ -251,8 +258,9 @@ struct AuroraWeatherWidgetView: View {
                     .widgetAccentable()
             }
             if let weather = entry.weather {
-                Text("↑\(degrees(weather.todayMax)) ↓\(degrees(weather.todayMin)) \(kind.label)")
+                Text("↑\(degrees(weather.todayMax)) ↓\(degrees(weather.todayMin)) \(weather.currentLabel)")
                     .font(.caption2)
+                    .minimumScaleFactor(0.8)
                     .opacity(0.85)
                     .lineLimit(1)
             }
@@ -318,7 +326,7 @@ struct AuroraWeatherWidgetView: View {
         HStack(spacing: 5) {
             Text(degrees(entry.weather?.temperature))
                 .font(.system(size: 30, weight: .light))
-            WeatherIconView(kind: kind, isDay: isDay)
+            currentIcon
                 .frame(width: 22, height: 22)
         }
     }

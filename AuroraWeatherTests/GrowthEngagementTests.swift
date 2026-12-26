@@ -60,6 +60,30 @@ struct GrowthEngagementTests {
         }
     }
 
+    @Test("予報からの依頼後はコレクションでも120日と版更新の両方を待ち、節目の日は次に譲る")
+    func collectionAfterForecastSharesCooldownAndVersion() throws {
+        let defaults = Self.makeDefaults()
+        let start = try #require(Self.orb().date).addingTimeInterval(12 * 3600)
+        func policy(_ version: String, at date: Date) -> ReviewPromptPolicy {
+            ReviewPromptPolicy(defaults: defaults, currentVersion: version, now: { date })
+        }
+        for day in [-2, -1, 0] {
+            policy("1.8.25", at: start.addingTimeInterval(Double(day) * 86_400)).recordForecastView()
+        }
+        try #require(policy("1.8.25", at: start).reserveAfterForecast(todayOrb: Self.orb()))
+        let eligibleAt = start.addingTimeInterval(120 * 86_400)
+        let key = DailyOrb.key(for: eligibleAt)
+        let orb = Self.orb(dateKey: key)
+        let before = policy("1.8.26", at: eligibleAt.addingTimeInterval(-1))
+        #expect(!before.reserveIfEligible(todayOrb: orb, streak: 3))
+        #expect(!policy("1.8.25", at: eligibleAt).reserveIfEligible(todayOrb: orb, streak: 3))
+        let next = policy("1.8.26", at: eligibleAt)
+        #expect(!next.reserveIfEligible(todayOrb: Self.orb(dateKey: key, isMilestone: true), streak: 7))
+        #expect(next.reserveIfEligible(todayOrb: orb, streak: 3))
+        next.recordForecastView()
+        #expect(!next.reserveAfterForecast(todayOrb: orb))
+    }
+
     @Test("今日の空玉がない日と2日未満では評価依頼を予約しない")
     func reviewPromptRequiresTodayOrbAndStreak() {
         let defaults = Self.makeDefaults()

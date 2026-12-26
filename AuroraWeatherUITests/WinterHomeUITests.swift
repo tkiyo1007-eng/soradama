@@ -1,6 +1,32 @@
 import XCTest
 
 @MainActor final class WinterHomeUITests: XCTestCase {
+    func testUedaCurrentSnowAndRainOrSnow() {
+        for english in [false, true] {
+            for (humidity, condition) in [("78", english ? "Snow" : "雪"), ("95", english ? "Rain or snow" : "雨か雪")] {
+                let app = launch(kind: "drizzle", date: "2026-12-20", english: english,
+                                 extra: ["-SoradamaQAUedaHumidity", humidity])
+                defer { app.terminate() }
+                let header = app.otherElements["weather.header"]
+                let orb = app.descendants(matching: .any)["weather.forecastOrb"]
+                XCTAssertTrue(header.waitForExistence(timeout: 12))
+                XCTAssertTrue(orb.waitForExistence(timeout: 5))
+                let place = english ? "Ueda" : "上田市"
+                let separator = english ? ", " : "、"
+                XCTAssertTrue(header.label.contains(place + separator + condition + separator), header.label)
+                XCTAssertTrue(orb.label.contains(separator + condition + separator), orb.label)
+                let now = app.descendants(matching: .any)["weather.hourly.hour.0"]
+                let next = app.descendants(matching: .any)["weather.hourly.hour.1"]
+                // 正時の予報に現在値を上書きせず、異なるときは「今」と読み上げない。
+                let hourlyLabel = english ? "Drizzle" : "霧雨"
+                XCTAssertTrue(now.label.contains(hourlyLabel), now.label)
+                XCTAssertFalse(now.label.contains(english ? "Current hour" : "現在の時間帯"), now.label)
+                XCTAssertTrue(next.label.contains(hourlyLabel), next.label)
+                capture(app, "ueda-\(english ? "en" : "ja")-\(humidity)")
+            }
+        }
+    }
+
     func testWinterScenes() {
         let scenes: [(String, String, String, [String], String?, String)] = [
             ("frost", "clear", "2026-12-01", [], "窓に咲く霜", "晴れ"),

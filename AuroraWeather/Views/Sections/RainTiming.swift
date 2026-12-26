@@ -33,7 +33,7 @@ struct RainTiming {
         let now = window.start
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = weather.timeZone
-        guard weather.kind != .snow, now.timeIntervalSince(weather.fetchedAt) < 3600,
+        guard weather.kind != .snow, !weather.isRainOrSnow, now.timeIntervalSince(weather.fetchedAt) < 3600,
               WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: now),
               let hourStart = calendar.dateInterval(of: .hour, for: now)?.start else { return [] }
         let hours = HourForecast.orderedUnique(weather.hours)
@@ -103,7 +103,7 @@ struct RainStrength {
 
     static func strongest(weather: WeatherBundle, window: DateInterval) -> Self? {
         let now = window.start
-        guard weather.kind != .snow, now.timeIntervalSince(weather.fetchedAt) < 3600,
+        guard weather.kind != .snow, !weather.isRainOrSnow, now.timeIntervalSince(weather.fetchedAt) < 3600,
               WeatherService.hasAcceptableCurrentTime(weather.fetchedAt, relativeTo: now) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = weather.timeZone

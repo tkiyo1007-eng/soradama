@@ -94,7 +94,7 @@ private func circularAccessibilityText(_ entry: WatchWeatherEntry) -> String {
     guard let weather = entry.weather else {
         return entry.needsPlace ? String(localized: "地点を設定") : String(localized: "天気を取得できません")
     }
-    let currentConditions = String(localized: "\(weather.kind.label)、\(degrees(weather.temperature))")
+    let currentConditions = String(localized: "\(weather.currentLabel)、\(degrees(weather.temperature))")
     guard entry.isCached else { return currentConditions }
     return String(localized: "保存済みの天気") + " · " + currentConditions + " · " + cachedTimeText(entry)
 }
@@ -104,7 +104,7 @@ private func rectangularAccessibilityText(_ entry: WatchWeatherEntry) -> String 
         return entry.needsPlace ? String(localized: "地点を設定") : String(localized: "\(entry.placeName)、天気を取得できません")
     }
     let currentConditions = String(
-        localized: "\(entry.placeName)、\(weather.kind.label)、\(degrees(weather.temperature))"
+        localized: "\(entry.placeName)、\(weather.currentLabel)、\(degrees(weather.temperature))"
     )
     guard entry.isCached else { return currentConditions }
     return String(localized: "保存済みの天気") + " · " + currentConditions + " · " + cachedTimeText(entry)
@@ -132,7 +132,7 @@ struct SoradamaCircularComplication: Widget {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 11, weight: .semibold))
                     } else if let weather = entry.weather {
-                        WeatherIconView(kind: weather.kind, isDay: weather.isDay)
+                        WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
                             .frame(width: 14, height: 14)
                     } else {
                         // 取得失敗時に晴れアイコンを捏造しない
@@ -165,7 +165,7 @@ struct SoradamaRectangularComplication: Widget {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     if let weather = entry.weather {
-                        WeatherIconView(kind: weather.kind, isDay: weather.isDay)
+                        WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
                             .frame(width: 13, height: 13)
                     }
                     Text(entry.placeName)
@@ -223,7 +223,7 @@ struct SoradamaInlineComplication: Widget {
             return entry.needsPlace ? String(localized: "地点を設定") : String(localized: "そらだま --°")
         }
         let prefix = entry.isCached ? "↻ " : ""
-        return "\(prefix)\(degrees(weather.temperature)) \(weather.kind.label)"
+        return "\(prefix)\(degrees(weather.temperature)) \(weather.currentLabel)"
     }
 }
 

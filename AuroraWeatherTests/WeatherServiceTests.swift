@@ -11,6 +11,108 @@ import Foundation
 /// ここが壊れると傘指数と洗濯指数が丸ごと消える。しかも「取得はできている」ので
 /// エラーにはならず、ただ数値が出なくなるだけという気づきにくい壊れ方をする。
 struct WeatherServiceTests {
+    // 登録都市の2026-12-20 10:45 JSTの現在値を再現。前後の時間と日別は独立性の確認用。
+    private func winterForecast(code: Int = 51, humidity: Double = 78, zone: String = "Asia/Tokyo") throws -> WeatherBundle {
+        let json = """
+        {"latitude":36.4,"longitude":138.2,"timezone":"\(zone)",
+         "current":{"time":1797731100,"temperature_2m":1,"relative_humidity_2m":\(humidity),"apparent_temperature":0,
+         "is_day":1,"precipitation":0.03,"weather_code":\(code),"wind_speed_10m":2,"wind_direction_10m":180,"pressure_msl":1013},
+         "hourly":{"time":[1797728400,1797732000,1797735600],"temperature_2m":[1,2,3],
+         "weather_code":[51,51,3],"precipitation_probability":[60,70,10],"precipitation":[0.3,0.1,0]},
+         "daily":{"time":[1797692400],"weather_code":[51],"temperature_2m_max":[3],"temperature_2m_min":[-2],
+         "sunrise":[1797717600],"sunset":[1797750000]}}
+        """
+        let response = try JSONDecoder().decode(ForecastResponse.self, from: Data(json.utf8))
+        return try WeatherService.bundle(from: response)
+    }
+
+    @Test("上田市の低温時の霧雨を雪と判定し、時間別・日別や空玉の収集区分は保持")
+    func uedaCurrentSnow() throws {
+        let weather = try winterForecast()
+        #expect(weather.kind == .snow)
+        #expect(ForecastOrbAppearance(weather: weather).kind == .snow)
+        #expect(weather.hours.map(\.kind) == [.drizzle, .drizzle, .cloudy])
+        #expect(weather.hours.map(\.precipitationProbability) == [60, 70, 10])
+        #expect(weather.hours.map(\.precipitationMM) == [0.3, 0.1, 0])
+        #expect(weather.days.map(\.kind) == [.drizzle])
+        #expect(weather.fetchedAt == Date(timeIntervalSince1970: 1797731100))
+        let rain = UmbrellaForecast(weather: weather, now: weather.fetchedAt)
+        #expect(rain.rainTiming == nil)
+        #expect(rain.strength == nil)
+    }
+
+    @MainActor @Test("現在値と正時予報が違うときは、別の時刻の天気を混ぜない")
+    func currentSnowDoesNotRewriteTheHour() throws {
+        for humidity in [78.0, 95, 100] {
+            let weather = try winterForecast(humidity: humidity)
+            let current = try #require(weather.hours.first)
+            let next = try #require(weather.hours.dropFirst().first)
+            let card = HourlyForecastCard(weather: weather, degrees: { _ in "" }, now: weather.fetchedAt)
+            #expect(card.showsForecastTime(for: current) == (humidity != 100))
+            #expect(!card.showsForecastTime(for: next))
+            let cached = HourlyForecastCard(weather: weather, degrees: { _ in "" }, now: next.date, live: false)
+            #expect(!cached.showsForecastTime(for: next))
+        }
+    }
+
+    @MainActor @Test("雨雪の境目は断定せず、保存時と傘の案内でも「霧雨」に戻らない")
+    func uncertainCurrentPrecipitation() throws {
+        for code in [51, 61] {
+            let uncertain = try winterForecast(code: code, humidity: 95)
+            let data = try JSONEncoder().encode(uncertain)
+            let restored = try JSONDecoder().decode(WeatherBundle.self, from: data)
+            for weather in [uncertain, restored] {
+                #expect(weather.kind == WeatherKind(wmoCode: code))
+                #expect(weather.rainIntensity == nil)
+                #expect(weather.isRainOrSnow)
+                #expect(weather.currentLabel == String(localized: "雨か雪"))
+                #expect(weather.currentSymbolName == "cloud.sleet.fill")
+                let rain = UmbrellaForecast(weather: weather, now: weather.fetchedAt)
+                #expect(rain.rainTiming == nil)
+                #expect(rain.strength == nil)
+                let message = QuickRainSummary(weather: weather, forecast: rain).message(locale: .current)
+                #expect(message.headline.contains(weather.currentLabel))
+                #expect(message.label.contains(weather.currentLabel))
+                #expect(rain.index.accessibilityText.contains(weather.currentLabel))
+            }
+
+            let snow = try winterForecast(code: code)
+            #expect(snow.kind == .snow && !snow.isRainOrSnow)
+            #expect(snow.rainIntensity == nil)
+            let archived = try JSONEncoder().encode(snow)
+            let original = try #require(JSONSerialization.jsonObject(with: archived) as? [String: Any])
+            #expect(original["rainOrSnow"] == nil)
+            #expect(try JSONDecoder().decode(WeatherBundle.self, from: archived).kind == .snow)
+        }
+    }
+
+    @Test("気温だけで雪にしない。降水・地域・天気コード・湿度の範囲を限定する")
+    func currentSnowLimits() throws {
+        func phase(_ t: Double, _ rh: Double, code: Int = 51,
+                   mm: Double = 0.03) -> WeatherService.CurrentPrecipitation {
+            WeatherService.currentPrecipitation(code: code, temperature: t, humidity: rh,
+                                                precipitation: mm, timeZoneID: "Asia/Tokyo")
+        }
+        for code in [51, 53, 55, 61] {
+            #expect(phase(1, 78, code: code) == .snow)
+            #expect(phase(1, 95, code: code) == .rainOrSnow)
+            #expect(phase(1, 100, code: code) == .unchanged)
+        }
+        for code in [0, 3, 45, 48, 56, 57, 63, 65, 66, 67, 71, 75, 77, 80, 81, 82, 85, 86, 95, 99, 999] {
+            #expect(phase(1, 78, code: code) == .unchanged)
+        }
+        for t in [-1.0, 3.1, 18, .infinity, .nan] { #expect(phase(t, 78) == .unchanged) }
+        for rh in [-1.0, 0, 60, 101, .infinity, .nan] { #expect(phase(1, rh) == .unchanged) }
+        for mm in [-0.1, 0, .infinity, .nan] { #expect(phase(1, 78, mm: mm) == .unchanged) }
+        #expect(phase(0, 100) == .rainOrSnow)
+        #expect(phase(1, 79.7) == .snow)
+        #expect(phase(1, 79.8) == .rainOrSnow)
+        #expect(phase(1, 97.2) == .unchanged)
+        #expect(phase(3, 95) == .unchanged)
+        let outside = try winterForecast(zone: "Asia/Seoul")
+        #expect(outside.kind == .drizzle && !outside.isRainOrSnow)
+    }
+
     @Test("現在の降水コードでのみ雨脚を変え、保存形式と予報区分は変えない")
     func rainDrawingFollowsCurrentCode() throws {
         for code in [0, 51, 61, 63, 65, 80, 81, 82, 95] {

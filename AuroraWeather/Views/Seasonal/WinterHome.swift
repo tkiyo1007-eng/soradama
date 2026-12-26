@@ -103,6 +103,7 @@ struct ForecastOrbScene: View {
     let light: SkyLight
     let wind: Double
     let intensity: WeatherBundle.RainIntensity?
+    var rainOrSnow = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -157,6 +158,7 @@ struct ForecastOrbScene: View {
         particles.lens = lens
         particles.wind = wind
         particles.rainIntensity = intensity
+        particles.rainOrSnow = rainOrSnow
         return particles
     }
 

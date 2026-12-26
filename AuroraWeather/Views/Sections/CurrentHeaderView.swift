@@ -46,13 +46,13 @@ struct CurrentHeaderView: View {
         let low = day.map { degrees($0.tempMin) } ?? "—"
         let label: String
         if isCached, day != nil {
-            label = String(localized: "保存済みの天気、\(placeName)、\(weather.kind.label)、\(degrees(weather.temperature))、最高\(high)、最低\(low)")
+            label = String(localized: "保存済みの天気、\(placeName)、\(weather.currentLabel)、\(degrees(weather.temperature))、最高\(high)、最低\(low)")
         } else if isCached {
-            label = String(localized: "保存済みの天気、\(placeName)、\(weather.kind.label)、\(degrees(weather.temperature))、今日の最高・最低気温は情報なし")
+            label = String(localized: "保存済みの天気、\(placeName)、\(weather.currentLabel)、\(degrees(weather.temperature))、今日の最高・最低気温は情報なし")
         } else if day != nil {
-            label = String(localized: "\(placeName)、\(weather.kind.label)、現在\(degrees(weather.temperature))、最高\(high)、最低\(low)")
+            label = String(localized: "\(placeName)、\(weather.currentLabel)、現在\(degrees(weather.temperature))、最高\(high)、最低\(low)")
         } else {
-            label = String(localized: "\(placeName)、\(weather.kind.label)、現在\(degrees(weather.temperature))、今日の最高・最低気温は情報なし")
+            label = String(localized: "\(placeName)、\(weather.currentLabel)、現在\(degrees(weather.temperature))、今日の最高・最低気温は情報なし")
         }
         return (high, low, day != nil, label)
     }
@@ -186,7 +186,7 @@ struct CurrentHeaderView: View {
                         Text(degrees(weather.temperature))
                         Text("|")
                             .foregroundStyle(ink.opacity(0.5))
-                        Text(weather.kind.label)
+                        Text(weather.currentLabel)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.title3.weight(.medium))
@@ -234,9 +234,9 @@ struct CurrentHeaderView: View {
                     ForecastOrbScene(appearance: appearance, isWinter: seasonal.usesWinterScenery(for: weather),
                                      light: light, wind: WeatherParticles.horizontalDrift(speed: weather.windSpeed,
                                                                                         direction: weather.windDirection),
-                                     intensity: weather.rainIntensity)
+                                     intensity: weather.rainIntensity, rainOrSnow: weather.isRainOrSnow)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text("予報の空玉、\(appearance.kind.label)、\(appearance.timeOfDay.skyLabel)"))
+                        .accessibilityLabel(Text("予報の空玉、\(weather.currentLabel)、\(appearance.timeOfDay.skyLabel)"))
                         .accessibilityValue(sceneDescription(for: appearance))
                         .accessibilityIdentifier("weather.forecastOrb")
                 }
@@ -306,11 +306,11 @@ struct CurrentHeaderView: View {
     private func weatherDetails(high: String, low: String, comparison: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                WeatherIconView(kind: weather.kind, isDay: weather.isDay)
+                WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
                     .frame(width: 26, height: 26)
                     .padding(3)
                     .background(weather.isDay ? DaylightPalette.ink.opacity(0.72) : .clear, in: Circle())
-                Text(weather.kind.label)
+                Text(weather.currentLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.title3.weight(.medium))

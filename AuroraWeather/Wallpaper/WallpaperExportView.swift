@@ -229,7 +229,7 @@ private struct WallpaperComposition: View {
                     )
                     .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
 
-                Text(weather.kind.label)
+                Text(weather.currentLabel)
                     .font(.system(size: 24, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.top, 4)

@@ -250,6 +250,29 @@ struct WeatherService {
         isDisplayableInteger(value) && isDisplayableInteger(UnitSystem.fahrenheit.convert(value))
     }
 
+    enum CurrentPrecipitation {
+        case unchanged, snow, rainOrSnow
+    }
+
+    /// 現在値のみに使用。Open-Meteo の JMA 降雪量も気温・降水量からの推定で、
+    /// 天気コードとは独立の観測ではない。追加の通信をせず同時刻の湿度で補う。
+    static func currentPrecipitation(code: Int, temperature t: Double, humidity: Double,
+                                     precipitation: Double, timeZoneID: String) -> CurrentPrecipitation {
+        // 日本の霧雨と弱い雨だけ。着氷性の雨・霧雨、強い雨、雷などを上書きしない。
+        guard timeZoneID == "Asia/Tokyo", [51, 53, 55, 61].contains(code),
+              precipitation.isFinite, precipitation > 0, (0...3).contains(t),
+              humidity > 60, humidity <= 100 else { return .unchanged }
+
+        // 松尾ほか (1981) p.467。輪島・松本・日光の地上気温(℃)と相対湿度(%)の観測式。
+        // https://doi.org/10.2151/jmsj1965.59.4_462
+        // 3地点とも雪の側にあり、さらに湿度5ポイントの余裕を取れるときに限る。
+        // この余裕と適用範囲は空玉の保守的な設定。温度・湿度は丸める前の値を使う。
+        let snowLimit = min(93 - 7.5 * t, 96 - 7.3 * t, 91 - 6.2 * t)
+        if humidity < snowLimit - 5 { return .snow }
+        let rainLimit = min(46 * sqrt(6.2 - t), 39 * sqrt(7.2 - t), 43 * sqrt(6.8 - t))
+        return humidity <= rainLimit ? .rainOrSnow : .unchanged
+    }
+
     static func bundle(from response: ForecastResponse) throws -> WeatherBundle {
         // 未知の現在天気や昼夜は推測せず、取得失敗として扱う。
         guard TimeZone(identifier: response.timezone) != nil,
@@ -383,12 +406,18 @@ struct WeatherService {
             sunset = now
         }
 
+        let current = response.current
+        let phase: CurrentPrecipitation = usesJMAModel(latitude: response.latitude, longitude: response.longitude)
+            ? currentPrecipitation(code: current.weatherCode, temperature: current.temperature,
+                                   humidity: current.humidity, precipitation: current.precipitation,
+                                   timeZoneID: response.timezone)
+            : .unchanged
         return WeatherBundle(
             fetchedAt: now,
             timeZoneID: response.timezone,
             temperature: response.current.temperature,
             apparentTemperature: response.current.apparentTemperature,
-            kind: currentKind,
+            kind: phase == .snow ? .snow : currentKind,
             isDay: isDay,
             humidity: response.current.humidity,
             windSpeed: response.current.windSpeed,
@@ -401,7 +430,8 @@ struct WeatherService {
             hours: hours,
             days: days.sorted { $0.date < $1.date },
             additionalMorningHours: additionalMorningHours,
-            rainIntensity: .init(code: response.current.weatherCode)
+            rainIntensity: phase == .unchanged ? .init(code: current.weatherCode) : nil,
+            rainOrSnow: phase == .rainOrSnow ? true : nil
         )
     }
 

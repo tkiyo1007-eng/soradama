@@ -7,6 +7,7 @@ struct WeatherIconView: View {
     let kind: WeatherKind
     let isDay: Bool
     var tint: Color = .white
+    var rainOrSnow = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -47,6 +48,18 @@ struct WeatherIconView: View {
                     .offset(y: -size * 0.06)
                 fogLines(size: size)
                     .offset(y: size * 0.22)
+            }
+        case .drizzle where rainOrSnow, .rain where rainOrSnow:
+            ZStack {
+                cloudMark(size: size * 0.92)
+                    .offset(y: -size * 0.08)
+                HStack(spacing: size * 0.09) {
+                    dropMarks(size: size, count: 1)
+                    Circle().fill(.white).frame(width: size * 0.10, height: size * 0.10)
+                    dropMarks(size: size, count: 1)
+                    Circle().fill(.white).frame(width: size * 0.10, height: size * 0.10)
+                }
+                .offset(y: size * 0.21)
             }
         case .drizzle:
             ZStack {

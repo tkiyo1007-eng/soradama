@@ -5,11 +5,13 @@ struct UmbrellaForecast {
     let window: DateInterval
     let peak: PrecipitationProbability.Peak?
     let kind: WeatherKind
+    let rainOrSnow: Bool
     let rainTiming: RainTiming?
     let strength: RainStrength?
 
     init(weather: WeatherBundle, now: Date, live: Bool = true) {
         kind = weather.kind
+        rainOrSnow = weather.isRainOrSnow
         window = DateInterval(start: now, duration: Double(Self.hours) * 3600)
         rainTiming = live ? RainTiming(weather: weather, window: window) : nil
         strength = live ? RainStrength.strongest(weather: weather, window: window) : nil
@@ -22,7 +24,7 @@ struct UmbrellaForecast {
     }
 
     @MainActor var index: UmbrellaIndexView {
-        UmbrellaIndexView(probability: peak?.probability, kind: kind, rainExpected: rainTiming != nil)
+        UmbrellaIndexView(probability: peak?.probability, kind: kind, rainExpected: rainTiming != nil, rainOrSnow: rainOrSnow)
     }
 
     func linkedHour(in weather: WeatherBundle) -> Date? {
@@ -88,7 +90,7 @@ struct QuickRainSummary: View {
         let window = forecast.window
         let peak = forecast.peak
         let probability = PrecipitationProbability.displayedInteger(peak?.probability)
-        let advice = UmbrellaAdvice(probability: probability, kind: forecast.kind)
+        let advice = UmbrellaAdvice(probability: probability, kind: forecast.kind, rainOrSnow: forecast.rainOrSnow)
         let strength = strengthText(locale: locale)
         let chance = probability.map { String(localized: "今後10時間の最大降水確率 \($0)%", locale: locale) } ?? String(localized: "今後10時間の最大降水確率は不明", locale: locale)
         if let rain = forecast.rainTiming {
@@ -219,11 +221,15 @@ private enum UmbrellaAdvice {
     case unavailable, low, possible, likely
     case precipitation(String)
 
-    init(probability: Int?, kind: WeatherKind?) {
+    init(probability: Int?, kind: WeatherKind?, rainOrSnow: Bool) {
+        if rainOrSnow {
+            self = .precipitation(String(localized: "雨か雪の予報。雨具を忘れずに"))
+            return
+        }
         switch kind {
         case .rain: self = .precipitation(String(localized: "雨の予報。傘を忘れずに")); return
         case .drizzle: self = .precipitation(String(localized: "霧雨の予報。雨具を忘れずに")); return
-        case .snow: self = .precipitation(String(localized: "雪の予報。濡れにくい靴で")); return
+        case .snow: self = .precipitation(String(localized: "雪の予報。傘かフード付きの上着を")); return
         case .thunderstorm: self = .precipitation(String(localized: "雷雨の予報。外出は慎重に")); return
         default: break
         }
@@ -433,6 +439,7 @@ struct UmbrellaIndexView: View {
     let probability: Double?
     var kind: WeatherKind?
     var rainExpected = false
+    var rainOrSnow = false
 
     private var validProbability: Double? {
         PrecipitationProbability.valid(probability)
@@ -453,7 +460,7 @@ struct UmbrellaIndexView: View {
     }
 
     private var judgement: (String, Color) {
-        switch UmbrellaAdvice(probability: PrecipitationProbability.displayedInteger(probability), kind: kind) {
+        switch UmbrellaAdvice(probability: PrecipitationProbability.displayedInteger(probability), kind: kind, rainOrSnow: rainOrSnow) {
         case .precipitation(let message): return (message, Color(red: 0.7, green: 0.86, blue: 1))
         case .low where rainExpected: return (String(localized: "念のため持って"), Color(red: 1.0, green: 0.82, blue: 0.4))
         case .low: return (String(localized: "不要でしょう"), Color(red: 0.55, green: 0.85, blue: 0.6))

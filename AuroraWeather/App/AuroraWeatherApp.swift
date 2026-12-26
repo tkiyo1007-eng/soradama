@@ -286,10 +286,12 @@ private struct WeatherPresentationQAPreview: View {
         let nightSky = ProcessInfo.processInfo.arguments.contains("-SoradamaQANightSky")
         let noSunEvents = ProcessInfo.processInfo.arguments.contains("-SoradamaQANoSunEvents")
         let winterKind = UserDefaults.standard.string(forKey: "SoradamaQAWinterWeather").flatMap(WeatherKind.init(rawValue:))
+        let uedaHumidity = UserDefaults.standard.string(forKey: "SoradamaQAUedaHumidity").flatMap(Double.init)
         let isDay = !nightSky && (winterKind != nil || (6..<18).contains(calendar.component(.hour, from: now)))
-        let name = outsideRadar ? "Paris" : (Locale.current.language.languageCode?.identifier == "ja" ? "上越市" : "Joetsu")
+        let japanese = Locale.current.language.languageCode?.identifier == "ja"
+        let name = uedaHumidity != nil ? (japanese ? "上田市" : "Ueda") : (outsideRadar ? "Paris" : (japanese ? "上越市" : "Joetsu"))
         let moving = ProcessInfo.processInfo.arguments.contains("-SoradamaQAForegroundLocation")
-        let place = SavedPlace(name: name, detail: "", latitude: outsideRadar ? 48.85 : 37.1,
+        let place = SavedPlace(name: name, detail: "", latitude: uedaHumidity != nil ? 36.4 : (outsideRadar ? 48.85 : 37.1),
                                longitude: outsideRadar ? 2.35 : 138.2, isCurrentLocation: moving)
         let missingHourlyTemperature = ProcessInfo.processInfo.arguments.contains("-SoradamaQAMissingHourlyTemperature")
         let missingRain = ProcessInfo.processInfo.arguments.contains("-SoradamaQAIncompleteRain")
@@ -357,7 +359,31 @@ private struct WeatherPresentationQAPreview: View {
                           sunset: day.addingTimeInterval((nightSky || noSunEvents ? 6 : 17) * 3600), hours: replacingHours ?? hours, days: days,
                           rainIntensity: .init(code: UserDefaults.standard.integer(forKey: "SoradamaQARainCode")))
         }
-        let weather = sampleWeather(days: days)
+        let weather: WeatherBundle
+        if let uedaHumidity {
+            // 12月20日10:45の上田市の予報は1℃・湿度78%・降水量0.03mm・コード51。
+            // 時刻はテスト実行時に合わせ、時間別と日別は動作確認用の値を使う。
+            let current = ForecastResponse.Current(time: now.timeIntervalSince1970, temperature: 1, humidity: uedaHumidity,
+                apparentTemperature: 0, isDay: isDay ? 1 : 0, precipitation: 0.03, weatherCode: 51,
+                windSpeed: 2, windDirection: 180, pressure: 1013, uvIndex: nil)
+            let hourly = ForecastResponse.Hourly(time: hours.map { $0.date.timeIntervalSince1970 },
+                temperature: hours.map { min(3, max(-2, $0.temperature)) },
+                weatherCode: hours.map { $0.id < 3 ? 51 : 3 },
+                precipitationProbability: hours.map { $0.id < 3 ? 70 : 20 }, uvIndex: nil, visibility: nil)
+            let daily = ForecastResponse.Daily(time: days.map { $0.date.timeIntervalSince1970 },
+                weatherCode: days.map { $0.id == 0 ? 51 : 3 }, temperatureMax: days.map { _ in 3 },
+                temperatureMin: days.map { _ in -2 }, sunrise: days.map { $0.date.timeIntervalSince1970 + 6 * 3600 },
+                sunset: days.map { $0.date.timeIntervalSince1970 + 17 * 3600 }, precipitationProbabilityMax: nil)
+            let response = ForecastResponse(latitude: place.latitude, longitude: place.longitude, timezone: zone.identifier,
+                utcOffsetSeconds: zone.secondsFromGMT(for: now), current: current, hourly: hourly, daily: daily)
+            do {
+                weather = try WeatherService.bundle(from: response)
+            } catch {
+                preconditionFailure("Invalid Ueda QA response: \(error)")
+            }
+        } else {
+            weather = sampleWeather(days: days)
+        }
         if updateRainPeak {
             let revised = hours.map { hour in
                 HourForecast(id: hour.id, date: hour.date, temperature: hour.temperature, kind: hour.kind, isDay: hour.isDay,
