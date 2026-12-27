@@ -9,6 +9,7 @@ struct SettingsView: View {
     private let orbStore: OrbStore
     private let reloadWidgets: Bool
     private let isIsolatedPresentation: Bool
+    private let commuteDefaults: UserDefaults?
     @Environment(\.dismiss) private var dismiss
     @State private var showTipJar = false
     @State private var showBackupExporter = false
@@ -22,11 +23,13 @@ struct SettingsView: View {
     @State private var isReconfirmingChangedCollection = false
 
     init(viewModel: WeatherViewModel, orbStore: OrbStore = .shared,
-         reloadWidgets: Bool = true, isIsolatedPresentation: Bool = false) {
+         reloadWidgets: Bool = true, isIsolatedPresentation: Bool = false,
+         commuteDefaults: UserDefaults? = UserDefaults(suiteName: SharedStore.appGroupID)) {
         self.viewModel = viewModel
         self.orbStore = orbStore
         self.reloadWidgets = reloadWidgets
         self.isIsolatedPresentation = isIsolatedPresentation
+        self.commuteDefaults = commuteDefaults
     }
 
     var body: some View {
@@ -50,6 +53,12 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
+                        CommuteEditor(viewModel: viewModel, defaults: commuteDefaults)
+                    } label: {
+                        Label("行きと帰りの天気", systemImage: "rectangle.split.3x1")
+                    }
+                    .accessibilityIdentifier("settings.commute")
+                    NavigationLink {
                         WidgetGuideView()
                     } label: {
                         Label("ホーム画面に空玉を飾る", systemImage: "rectangle.stack.badge.plus")
@@ -57,7 +66,8 @@ struct SettingsView: View {
                 } header: {
                     Text("ウィジェット")
                 } footer: {
-                    Text("今日の空玉と連続日数を、ホーム画面でいつでも見られます。")
+                    Text("中サイズで見たい時刻と季節の景色を選べます。小サイズには今日の空玉と連続日数を。")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Section {
@@ -139,6 +149,9 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("バージョン", value: Self.appVersion)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("バージョン")
+                        .accessibilityValue(Text(verbatim: Self.appVersion))
                     Link(destination: Self.privacyURL) {
                         Label("プライバシーポリシー", systemImage: "hand.raised")
                     }

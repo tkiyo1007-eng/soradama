@@ -1,0 +1,9 @@
+{
+  "name": "空玉（そらだま）",
+  "subtitle": "天気予報と雨雲レーダー｜気温・降水確率を1時間ごとに",
+  "keywords": "気象,降水,降雪,降水量,雨量,雨の時間,雨通知,雨予報,雪予報,傘予報,服装,通勤,週間,10日間,現在地,体感温度,風速,湿度,気圧,紫外線,洗濯指数,ウィジェット,ロック画面,カレンダー",
+  "whatsNew": {
+    "ja": "家を出る頃、職場のあたりも雨？\n都市一覧の「2地点を比べる」で、同じ時刻の天気や気温、降水確率を見比べられるようになりました。\n\n中サイズのウィジェットは、家を出る時間と帰る時間に合わせて予報を表示できます。設定の「行きと帰りの天気」から、季節にちなんだ4つの色も選べます。\n\nどちらも無料で使えます。",
+    "en-US": "Will it be raining at work when you leave home? Open the city list to compare the weather, temperature and chance of precipitation in two places at the same time.\n\nYou can now set the medium widget to show the forecast for the hours you leave home and head back. Pick your times and choose from four seasonal colors in Settings.\n\nBoth features are free."
+  }
+}

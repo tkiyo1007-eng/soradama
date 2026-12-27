@@ -178,6 +178,26 @@ struct CitySearchView: View {
                     }
                 }
 
+                if purpose == .browse && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        if ComparisonForecast.registered(viewModel).count >= 2 {
+                            NavigationLink {
+                                ForecastComparisonView(model: viewModel)
+                            } label: {
+                                Label("2地点を比べる", systemImage: "arrow.left.arrow.right")
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("citySearch.compare")
+                        } else {
+                            Label("2地点を比べる", systemImage: "arrow.left.arrow.right")
+                                .foregroundStyle(.secondary)
+                            Text("都市を検索し、＋でマイシティに追加すると、同じ時刻の予報を比べられます。")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 // 保存済みの地点
                 if !viewModel.savedPlaces.isEmpty {
                     Section("マイシティ") {

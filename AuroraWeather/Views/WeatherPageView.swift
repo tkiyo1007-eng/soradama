@@ -9,6 +9,7 @@ struct WeatherPageView: View {
     let onOpenRadar: () -> Void
     let onForecastPosition: (ForecastReading.Position) -> Void
     private let orbStore: OrbStore
+    private let commuteHint: CommuteWidgetHint?
 
     @State private var hourlyFocus: HourlyForecastCard.FocusRequest?
     /// 最初の1回は説明を厚くし、価値が伝わった後は天気情報を押し下げない高さにする。
@@ -27,7 +28,8 @@ struct WeatherPageView: View {
         onOpenCollection: @escaping () -> Void = {},
         onChoosePlace: (() -> Void)? = nil,
         onForecastPosition: @escaping (ForecastReading.Position) -> Void = { _ in },
-        orbStore: OrbStore = .shared
+        orbStore: OrbStore = .shared,
+        commuteHint: CommuteWidgetHint? = nil
     ) {
         self.place = place
         self.viewModel = viewModel
@@ -36,6 +38,7 @@ struct WeatherPageView: View {
         self.onOpenCollection = onOpenCollection
         self.onForecastPosition = onForecastPosition
         self.orbStore = orbStore
+        self.commuteHint = commuteHint
     }
 
     var body: some View {
@@ -316,9 +319,12 @@ struct WeatherPageView: View {
             return target == request.date ? nil : request
         }
         if let outlook {
-            OutingForecastView(outlook: outlook, units: viewModel.units, current: weather.temperature) { date in
-                hourlyFocus = .init(date: date, isOuting: true)
-                reader.scrollTo(HourlyForecastCard.ScrollTarget.columns, anchor: .center)
+            VStack(spacing: 0) {
+                OutingForecastView(outlook: outlook, units: viewModel.units, current: weather.temperature) { date in
+                    hourlyFocus = .init(date: date, isOuting: true)
+                    reader.scrollTo(HourlyForecastCard.ScrollTarget.columns, anchor: .center)
+                }
+                if outlook.commuteStops != nil { commuteHint }
             }
         }
         HourlyForecastCard(weather: weather, degrees: viewModel.degrees, now: now,

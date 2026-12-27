@@ -280,6 +280,18 @@ struct LocalizationTests {
         }
     }
 
+    @Test("2地点比較と行き帰りの予報に英訳がある")
+    func commuteAndComparison() throws {
+        for key in ["2地点を比べる", "%@の現地時刻", "比較する時刻", "%@のほうが%@低い予報です。",
+                    "この時刻の予報がありません。", "保存済みの予報（%@）", "朝と帰りの予報をホーム画面に",
+                    "行きと帰りの天気", "行き", "commute.return", "季節の景色", "標準", "春霞", "夏の湖", "夕映え", "薄氷",
+                    "ホーム画面に追加するには", "「編集」か「＋」で「ウィジェットを追加」へ",
+                    "「そらだま」を検索。「現在の天気」を横にスワイプし、中サイズを追加します。"] {
+            let value = try #require(english(key), "Missing forecast string: \(key)")
+            #expect(value != key)
+        }
+    }
+
     @Test("ウィジェット案内の文言に英訳がある")
     func widgetGuideStringsAreTranslated() throws {
         let keys = [

@@ -1198,12 +1198,12 @@
         }
       }
     },
-    "今の天気と気温。中サイズでは朝8時と帰りの18時の気温や降水確率も見られます。": {
+    "今の天気と気温。中サイズには8時と18時の予報も。時刻と背景は空玉の設定で変えられます。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "See the current weather and temperature. The medium widget also shows the temperature and chance of precipitation at 8 AM and 6 PM."
+            "value": "See current conditions and temperature. The medium widget adds forecasts for 8 AM and 6 PM. Change the times and background in Soradama settings."
           }
         }
       }

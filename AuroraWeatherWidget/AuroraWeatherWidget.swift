@@ -9,6 +9,7 @@ struct WeatherEntry: TimelineEntry {
     let weather: WeatherBundle?
     let cachedWeatherTime: Date?
     var cachedDeadline: Date? = nil
+    var preferences: CommutePreferences = .init()
 
     var isCached: Bool { cachedWeatherTime != nil }
 
@@ -45,9 +46,12 @@ struct WeatherTimelineProvider: TimelineProvider {
                 WeatherEntry(date: date, placeName: entry.placeName, weather: nil, cachedWeatherTime: nil)
             }
             if context.family == .systemMedium, !entry.isCached, let weather = entry.weather, let deadline {
-                let transitions = OutingForecast.widgetTransitions(weather: weather, now: entry.date)
+                // 同じタイムライン内では時刻と背景を固定し、設定変更は次の通常更新で受け取る。
+                let transitions = OutingForecast.widgetTransitions(weather: weather, now: entry.date,
+                                                                    preferences: entry.preferences)
                     .filter { $0 < deadline }
-                    .map { WeatherEntry(date: $0, placeName: entry.placeName, weather: weather, cachedWeatherTime: nil) }
+                    .map { WeatherEntry(date: $0, placeName: entry.placeName, weather: weather,
+                                        cachedWeatherTime: nil, preferences: entry.preferences) }
                 entries.insert(contentsOf: transitions, at: 1)
             }
             // 30 分ごとに更新
@@ -71,7 +75,8 @@ struct WeatherTimelineProvider: TimelineProvider {
                 return cachedEntry(for: currentPlace)
             }
             WeatherSnapshotCache.save(weather, for: currentPlace)
-            return WeatherEntry(date: Date(), placeName: currentPlace.name, weather: weather, cachedWeatherTime: nil)
+            return WeatherEntry(date: Date(), placeName: currentPlace.name, weather: weather,
+                                cachedWeatherTime: nil, preferences: .load())
         } catch {
             guard let currentPlace = SharedStore.lastPlaceIfAvailable() else { return .noPlace }
             return cachedEntry(for: currentPlace)
@@ -101,7 +106,7 @@ struct AuroraWeatherWidget: Widget {
             AuroraWeatherWidgetView(entry: entry)
         }
         .configurationDisplayName("現在の天気")
-        .description("今の天気と気温。中サイズでは朝8時と帰りの18時の気温や降水確率も見られます。")
+        .description("今の天気と気温。中サイズには8時と18時の予報も。時刻と背景は空玉の設定で変えられます。")
         .supportedFamilies([
             .systemSmall, .systemMedium,
             .accessoryCircular, .accessoryRectangular, .accessoryInline,
@@ -147,11 +152,16 @@ struct AuroraWeatherWidgetView: View {
         }
     }
 
+    private var commuteView: CommuteWidgetView? {
+        guard family == .systemMedium, let weather = entry.weather else { return nil }
+        return CommuteWidgetView(weather: weather, now: entry.date, placeName: entry.placeName,
+                                 units: SharedStore.units(), live: !entry.isCached, preferences: entry.preferences)
+    }
+
     var body: some View {
+        let commute = commuteView
         Group {
-            if family == .systemMedium, let weather = entry.weather,
-               let commute = CommuteWidgetView(weather: weather, now: entry.date, placeName: entry.placeName,
-                                               units: SharedStore.units(), live: !entry.isCached) {
+            if let commute {
                 commute
             } else {
                 content
@@ -162,6 +172,8 @@ struct AuroraWeatherWidgetView: View {
             .containerBackground(for: .widget) {
                 if isAccessory {
                     AccessoryWidgetBackground()
+                } else if commute != nil, let weather = entry.weather {
+                    CommuteBackground(theme: entry.preferences.theme, weather: weather)
                 } else if entry.weather == nil {
                     // 取得失敗時に晴れ空の背景を出すと誤解を招くので無彩色にする
                     LinearGradient(

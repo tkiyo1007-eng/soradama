@@ -8,16 +8,35 @@ struct CommuteWidgetView: View {
     private let placeName: String
     private let units: UnitSystem
     private let stops: [OutingForecast.Stop]
+    private let theme: CommuteTheme
 
-    init?(weather: WeatherBundle, now: Date, placeName: String, units: UnitSystem, live: Bool) {
-        guard let pair = OutingForecast(weather: weather, now: now, live: live)?.commuteStops else { return nil }
+    init?(weather: WeatherBundle, now: Date, placeName: String, units: UnitSystem, live: Bool,
+          preferences: CommutePreferences = .init()) {
+        guard let pair = OutingForecast(weather: weather, now: now, live: live, preferences: preferences)?.commuteStops else { return nil }
         self.weather = weather
         self.placeName = placeName
         self.units = units
         self.stops = pair
+        self.theme = preferences.theme
     }
 
     var body: some View {
+        Group {
+            if theme == .standard {
+                standard
+            } else {
+                seasonal
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.72)
+        .monospacedDigit()
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: accessibilityText))
+    }
+
+    private var standard: some View {
         VStack(spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: placeName)
@@ -55,12 +74,61 @@ struct CommuteWidgetView: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.72)
-        .monospacedDigit()
-        .foregroundStyle(.white)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: accessibilityText))
+    }
+
+    // 左の季節の景色は装飾。右の各行には日付、天気、気温、降水確率を残す。
+    private var seasonal: some View {
+        GeometryReader { bounds in
+            VStack(alignment: .trailing, spacing: 7) {
+                HStack(spacing: 5) {
+                    Text(verbatim: placeName)
+                        .font(.subheadline.bold())
+                    Spacer(minLength: 0)
+                    WeatherIconView(kind: weather.kind, isDay: weather.isDay, rainOrSnow: weather.isRainOrSnow)
+                        .frame(width: 19, height: 19)
+                    Text(verbatim: units.degrees(weather.temperature)).font(.headline)
+                }
+                Spacer(minLength: 0)
+                ForEach(stops) { stop in
+                    HStack(spacing: 5) {
+                        // 英語では時刻と曜日を1行に収め、読み上げには今日・明日を残す。
+                        let english = locale.language.languageCode?.identifier == "en"
+                        let short = stop.date.weekdayLabel(in: weather.timeZone) + " " +
+                            ForecastTimeLabels.time(stop.date, in: weather.timeZone)
+                        Text(verbatim: english ? short : heading(stop))
+                            .font(.subheadline.weight(.semibold))
+                            .allowsTightening(true)
+                        Spacer(minLength: 0)
+                        if let forecast = stop.forecast {
+                            WeatherIconView(kind: forecast.kind, isDay: forecast.isDay)
+                                .frame(width: 19, height: 19)
+                            Text(verbatim: units.degrees(forecast.temperature))
+                                .font(.title3.weight(.semibold))
+                                .frame(minWidth: 32, alignment: .trailing)
+                            let chance = PrecipitationProbability.displayedInteger(stop.probability)
+                            HStack(spacing: 2) {
+                                Image(systemName: "drop.fill").font(.caption2)
+                                Text(verbatim: chance.map { "\($0)%" } ?? "—")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.78, green: 0.9, blue: 1))
+                            .frame(minWidth: 44, alignment: .trailing)
+                        } else {
+                            Text("予報なし").font(.caption)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                let style = Date.FormatStyle(locale: locale, timeZone: weather.timeZone)
+                    .month(.defaultDigits).day().hour().minute()
+                HStack(spacing: 4) {
+                    Text("予報")
+                    Text(verbatim: weather.fetchedAt.formatted(style))
+                }.font(.caption2)
+            }
+            .padding(.leading, bounds.size.width * 0.34)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+        }
     }
 
     private func heading(_ stop: OutingForecast.Stop) -> String {

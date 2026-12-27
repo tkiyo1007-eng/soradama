@@ -433,7 +433,23 @@ private struct WeatherPresentationQAPreview: View {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = moving ? [WeatherRecoveryQAProtocol.self] : [WeatherPresentationBlockedProtocol.self]
         let service = WeatherService(session: URLSession(configuration: configuration))
-        let model = WeatherViewModel(qaPlace: place, service: service, cache: cache, initialFresh: weather, initialWaiting: waiting)
+        let freePreview = ProcessInfo.processInfo.arguments.contains("-SoradamaQAFree")
+        let cities = freePreview ? [
+            SavedPlace(name: japanese ? "長野市" : "Nagano", detail: "", latitude: 36.6, longitude: 138.2),
+            SavedPlace(name: japanese ? "松本市" : "Matsumoto", detail: "", latitude: 36.2, longitude: 138.0)
+        ] : []
+        let model = WeatherViewModel(qaPlace: place, service: service, cache: cache, initialFresh: weather,
+                                     additionalPlaces: cities, initialWaiting: waiting)
+        for (index, city) in cities.enumerated() {
+            let localHours = hours.map { hour in
+                HourForecast(id: hour.id, date: hour.date, temperature: hour.temperature - (index == 0 ? 12 : 4),
+                             kind: index == 0 ? .snow : .cloudy, isDay: hour.isDay,
+                             precipitationProbability: index == 0 ? 80 : 20)
+            }
+            model.selectionID = city.id
+            model.qaReplaceFreshWeather(sampleWeather(days: days, replacingHours: localHours))
+        }
+        if freePreview { model.selectionID = place.id }
         if ProcessInfo.processInfo.arguments.contains("-SoradamaQARainAlerts") {
             model.qaEnableRainAlerts()
         }

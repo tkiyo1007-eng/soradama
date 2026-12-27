@@ -8,6 +8,7 @@ struct ContentView: View {
         /// 「今日の空玉」カードから開いたコレクション。今日の玉の詳細(共有付き)を最初に見せる。
         case todayOrb
         case settings
+        case commuteWidget
         case wallpaper
         case radar(SavedPlace)
 
@@ -27,6 +28,7 @@ struct ContentView: View {
     private let orbStore: OrbStore
     private let isIsolatedPresentation: Bool
     private let isolatedDefaults: UserDefaults?
+    private let commuteDefaults: UserDefaults?
     @State private var activeSheet: ActiveSheet?
     @State private var wasBackgrounded = false
     @State private var foregroundTask: Task<Void, Never>?
@@ -48,6 +50,7 @@ struct ContentView: View {
         orbStore = .shared
         isIsolatedPresentation = false
         isolatedDefaults = nil
+        commuteDefaults = UserDefaults(suiteName: SharedStore.appGroupID)
     }
 
     #if DEBUG
@@ -58,6 +61,7 @@ struct ContentView: View {
         self.orbStore = orbStore
         isIsolatedPresentation = true
         isolatedDefaults = defaults
+        commuteDefaults = defaults
     }
     #endif
 
@@ -86,6 +90,19 @@ struct ContentView: View {
         calendar.timeZone = weather.timeZone
         let hours = HourlyForecastCard.columnsForDisplay(weather.hours, now: now, calendar: calendar)
         return hours.contains(where: { $0.hasKnownDaylight && $0.temperature.isFinite }) ? id : nil
+    }
+
+    private func commuteHint(for place: SavedPlace) -> CommuteWidgetHint? {
+        guard let commuteDefaults,
+              place == viewModel.pages.first, place.id == viewModel.selectionID,
+              !viewModel.needsPrimaryLocation, !viewModel.refreshingLocation,
+              !viewModel.showsLastKnownLocation, viewModel.errors[place.id] == nil else { return nil }
+        #if DEBUG
+        if isIsolatedPresentation && !ProcessInfo.processInfo.arguments.contains("-SoradamaQAFree") { return nil }
+        #endif
+        return CommuteWidgetHint(defaults: commuteDefaults, isolated: isIsolatedPresentation) {
+            activeSheet = .commuteWidget
+        }
     }
 
     var body: some View {
@@ -121,7 +138,7 @@ struct ContentView: View {
                             if forecastReading.finished(at: position) {
                                 scheduleReview(forecastID: place.id)
                             }
-                        }, orbStore: orbStore)
+                        }, orbStore: orbStore, commuteHint: commuteHint(for: place))
                             .environment(\.skyMotionAllowed, permitsMotion && activeSheet == nil && celebration == nil &&
                                          viewModel.selectionID == place.id)
                             .tag(place.id)
@@ -179,7 +196,12 @@ struct ContentView: View {
             case .settings:
                 SettingsView(viewModel: viewModel, orbStore: orbStore,
                              reloadWidgets: !isIsolatedPresentation,
-                             isIsolatedPresentation: isIsolatedPresentation)
+                             isIsolatedPresentation: isIsolatedPresentation,
+                             commuteDefaults: commuteDefaults)
+            case .commuteWidget:
+                NavigationStack {
+                    CommuteEditor(viewModel: viewModel, defaults: commuteDefaults, showsCloseButton: true)
+                }
             case .radar(let place):
                 RadarSheet(place: place, timeZone: viewModel.bundles[place.id]?.timeZone ?? .current,
                            isDay: viewModel.bundles[place.id]?.isDay == true)
