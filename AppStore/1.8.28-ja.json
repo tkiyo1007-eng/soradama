@@ -1,0 +1,9 @@
+{
+  "name": "空玉（そらだま）",
+  "subtitle": "天気予報と雨雲レーダー｜気温・降水確率を1時間ごとに",
+  "keywords": "気象,降水,降雪,降水量,雨量,雨の時間,雨通知,雨予報,雪予報,傘予報,服装,通勤,週間,10日間,現在地,体感温度,風速,湿度,気圧,紫外線,洗濯指数,ウィジェット,ロック画面,カレンダー",
+  "whatsNew": {
+    "ja": "朝だけの雨か、一日続く雨か。10日間予報で、雨や雪の降り方と予想降水量がひと目で分かるようになりました。\n\n今日は今の時間帯からの予報を、明日と明後日は「朝に雨」「夕方から雨」など、降りそうな時間帯を表示します。\n\n日付をタップすると、3時間ごとの降水確率と降水量、一日の最大降水確率を確認できます。",
+    "en-US": "A passing morning shower and a full day of rain can have the same chance of rain. Now you can tell them apart in the 10-day forecast.\n\nSee how much rain or snow to expect from the current hour onward and when it’s likely to fall over the next two days. Tap a date for precipitation chances and amounts in three-hour intervals, plus the day’s highest chance."
+  }
+}

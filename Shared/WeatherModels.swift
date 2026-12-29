@@ -177,7 +177,7 @@ struct HourForecast: Identifiable, Codable {
         self.precipitationMM = Self.validAmount(precipitationMM)
     }
 
-    private static func validAmount(_ value: Double?) -> Double? {
+    static func validAmount(_ value: Double?) -> Double? {
         guard let value, value.isFinite, value >= 0, Int(exactly: value.rounded()) != nil else { return nil }
         return value
     }
@@ -200,6 +200,14 @@ struct HourForecast: Identifiable, Codable {
     }
 }
 
+/// 降水確率と量は end の直前1時間、天気の種類はその開始時刻の予報。
+struct PrecipitationHour: Codable, Equatable, Sendable {
+    let end: Date
+    let probability: Double?
+    let millimeters: Double?
+    var kind: WeatherKind? = nil
+}
+
 struct DayForecast: Identifiable, Codable {
     let id: Int
     let date: Date
@@ -207,6 +215,8 @@ struct DayForecast: Identifiable, Codable {
     let tempMax: Double
     let tempMin: Double
     let precipitationProbability: Double?
+    /// 地点の暦日ごとに保持する。旧キャッシュと降水情報がない日は nil。
+    var precipitationHours: [PrecipitationHour]? = nil
 
     /// 不正な最高・最低を正常な予報として表示しない。保存値は変更しない。
     var hasValidTemperatureRange: Bool {

@@ -343,13 +343,17 @@ private struct WeatherPresentationQAPreview: View {
             return DayForecast(id: index, date: date, kind: winterKind ?? .partlyCloudy,
                                tempMax: winterKind == nil ? 20 : 7, tempMin: winterKind == nil ? 11 : -4, precipitationProbability: 20)
         }
+        let dailyRain = ProcessInfo.processInfo.arguments.contains("-SoradamaQADailyRain")
+        if dailyRain {
+            days = DailyRainFixture.days(start: day, calendar: calendar)
+        }
         if ProcessInfo.processInfo.arguments.contains("-SoradamaQACompareHigh"),
            let today = days.first, let yesterday = calendar.date(byAdding: .day, value: -1, to: day) {
             days.insert(DayForecast(id: -1, date: yesterday, kind: .clear, tempMax: today.tempMax + 5,
                                     tempMin: today.tempMin, precipitationProbability: nil), at: 0)
         }
         func sampleWeather(days: [DayForecast], replacingHours: [HourForecast]? = nil) -> WeatherBundle {
-            WeatherBundle(fetchedAt: now, timeZoneID: zone.identifier, temperature: winterKind == nil ? 16 : (isDay ? 3 : -1),
+            WeatherBundle(fetchedAt: now, timeZoneID: zone.identifier, temperature: dailyRain ? 7 : (winterKind == nil ? 16 : (isDay ? 3 : -1)),
                           apparentTemperature: winterKind == nil ? 15 : 0, kind: winterKind ?? .partlyCloudy, isDay: isDay,
                           humidity: ProcessInfo.processInfo.arguments.contains("-SoradamaQAInvalidOrbHumidity") ? 101 : 60,
                           windSpeed: 2, windDirection: 180,

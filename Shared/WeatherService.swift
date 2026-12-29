@@ -273,6 +273,31 @@ struct WeatherService {
         return humidity <= rainLimit ? .rainOrSnow : .unchanged
     }
 
+    /// 一覧・通知用の時間数に絞る前に、日別の降水情報だけを取り出す。
+    /// 開始時点の天気が不明でも、その後の1時間の量や確率は独立に使える。
+    private static func precipitationHours(_ hourly: ForecastResponse.Hourly, orderedIndices: [Int],
+                                           timeCounts: [Double: Int]) -> [PrecipitationHour] {
+        var kinds: [Double: WeatherKind] = [:]
+        var result: [PrecipitationHour] = []
+        for index in orderedIndices {
+            let time = hourly.time[index]
+            guard time.isFinite, timeCounts[time] == 1 else { continue }
+            if hourly.weatherCode.indices.contains(index), let code = hourly.weatherCode[index] {
+                kinds[time] = WeatherKind(wmoCode: code)
+            }
+            let probability = hourly.precipitationProbability.flatMap { values in
+                values.indices.contains(index) ? PrecipitationProbability.valid(values[index]) : nil
+            }
+            let amount = hourly.precipitation.flatMap { values in
+                values.indices.contains(index) ? HourForecast.validAmount(values[index]) : nil
+            }
+            guard probability != nil || amount != nil else { continue }
+            result.append(PrecipitationHour(end: Date(timeIntervalSince1970: time), probability: probability,
+                                            millimeters: amount, kind: kinds[time - 3600]))
+        }
+        return result
+    }
+
     static func bundle(from response: ForecastResponse) throws -> WeatherBundle {
         // 未知の現在天気や昼夜は推測せず、取得失敗として扱う。
         guard TimeZone(identifier: response.timezone) != nil,
@@ -305,7 +330,8 @@ struct WeatherService {
         let hourly = response.hourly
         let hourlyTimeCounts = Dictionary(hourly.time.map { ($0, 1) }, uniquingKeysWith: +)
         // 提供順が乱れていても、現在に近い予報から上限を適用する。
-        for index in hourly.time.indices.sorted(by: { hourly.time[$0] < hourly.time[$1] }) {
+        let orderedIndices = hourly.time.indices.sorted { hourly.time[$0] < hourly.time[$1] }
+        for index in orderedIndices {
             let date = Date(timeIntervalSince1970: hourly.time[index])
             let isOriginal = date >= originalCutoff
             let isCurrentHour = currentHour?.contains(date) == true
@@ -343,6 +369,7 @@ struct WeatherService {
 
         var days: [DayForecast] = []
         let daily = response.daily
+        let precipitation = precipitationHours(hourly, orderedIndices: orderedIndices, timeCounts: hourlyTimeCounts)
         let dailyDates = daily.time.map {
             Self.dailyDate($0, timezone: response.timezone, utcOffsetSeconds: response.utcOffsetSeconds)
         }
@@ -360,13 +387,18 @@ struct WeatherService {
                   let minimum = daily.temperatureMin[index], isDisplayableTemperature(minimum) else { continue }
             let probability = daily.precipitationProbabilityMax?.indices.contains(index) == true
                 ? daily.precipitationProbabilityMax?[index] : nil
+            // 0時の値は前日の最後の1時間。夏時間の切替日も現地の翌日0時までを含める。
+            let dayHours = calendar.dateInterval(of: .day, for: dailyDates[index]).map { day in
+                precipitation.filter { $0.end > day.start && $0.end <= day.end }
+            } ?? []
             days.append(DayForecast(
                 id: index,
                 date: dailyDates[index],
                 kind: kind,
                 tempMax: maximum,
                 tempMin: minimum,
-                precipitationProbability: probability ?? nil
+                precipitationProbability: probability ?? nil,
+                precipitationHours: dayHours.isEmpty ? nil : dayHours
             ))
         }
 

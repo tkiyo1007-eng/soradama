@@ -5,6 +5,21 @@ struct DailyForecastCard: View {
     let weather: WeatherBundle
     let degrees: (Double) -> String
     var now: Date = .now
+    var isCached = false
+    var showsLastKnownLocation = false
+
+    struct RowTarget: Hashable { let date: Date }
+    var restoreRow: (RowTarget) -> Void = { _ in }
+
+    private var detailNotice: String? {
+        var notes: [String] = []
+        if showsLastKnownLocation { notes.append(String(localized: "前に確認した地点の予報です。")) }
+        if isCached {
+            let timestamp = ForecastTimeLabels.dateTime(weather.fetchedAt, in: weather.timeZone, locale: .current)
+            notes.append(String(localized: "保存済みの予報（\(timestamp)）"))
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
+    }
 
     /// The ten-day window follows local calendar days, including DST changes.
     static func forecastDays(weather: WeatherBundle, now: Date) -> [DayForecast] {
@@ -39,6 +54,8 @@ struct DailyForecastCard: View {
 
     var body: some View {
         let displayedDays = Self.forecastDays(weather: weather, now: now)
+        let hasDetail = displayedDays.contains { $0.precipitationHours?.isEmpty == false }
+        let notice = detailNotice
         let weekMin = displayedDays.map(\.tempMin).min() ?? 0
         let weekMax = displayedDays.map(\.tempMax).max() ?? 1
         GlassCard(title: "10日間予報", systemImage: "calendar") {
@@ -50,12 +67,17 @@ struct DailyForecastCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 DisclosureGroup {
+                    if hasDetail {
+                        Text("日付をタップすると、時間帯ごとの確率と量が分かります。今日は今の時間帯からの予想です。時間の表示がない日は一日分です。雪は水に換算しています。")
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("「最大」は、その日でいちばん雨や雪が降りやすい時間帯の確率です。日本周辺では、天気マークと降水確率に異なる予報モデルを使うことがあり、晴れのマークでも高い値が出ることがあります。")
                         .font(.footnote)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("weather.daily.precipitationExplanation")
                 } label: {
-                    Text("降水確率の見方")
+                    Text(hasDetail ? "降水量と確率の見方" : "降水確率の見方")
                         .font(.subheadline)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .accessibilityIdentifier("weather.daily.precipitationHelp")
@@ -64,16 +86,20 @@ struct DailyForecastCard: View {
                 .foregroundStyle(.white.opacity(0.9))
 
                 VStack(spacing: 0) {
-                    ForEach(Array(displayedDays.enumerated()), id: \.element.id) { index, day in
+                    ForEach(Array(displayedDays.enumerated()), id: \.element.date) { index, day in
                         DailyRow(
                             day: day,
                             isToday: isToday(day),
+                            rain: DailyPrecipitation(day: day, now: now, timeZone: weather.timeZone),
+                            detailNotice: notice,
+                            onDismiss: { restoreRow(RowTarget(date: day.date)) },
                             weekMin: weekMin,
                             weekMax: weekMax,
                             currentTemperature: Self.currentTemperature(for: day, weather: weather, now: now),
                             timeZone: weather.timeZone,
                             degrees: degrees
                         )
+                        .id(RowTarget(date: day.date))
                         if index < displayedDays.count - 1 {
                             Divider()
                                 .overlay(Color.white.opacity(0.12))
@@ -95,8 +121,13 @@ struct DailyForecastCard: View {
 
 private struct DailyRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
+    @State private var showingDetail = false
     let day: DayForecast
     let isToday: Bool
+    let rain: DailyPrecipitation?
+    let detailNotice: String?
+    let onDismiss: () -> Void
     let weekMin: Double
     let weekMax: Double
     let currentTemperature: Double?
@@ -104,6 +135,25 @@ private struct DailyRow: View {
     let degrees: (Double) -> String
 
     var body: some View {
+        if let rain {
+            Button { showingDetail = true } label: { row }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityHint(Text("時間帯別の降水確率と降水量を表示します"))
+                .accessibilityIdentifier("weather.daily.row.\(day.id)")
+                .sheet(isPresented: $showingDetail, onDismiss: onDismiss) {
+                    DailyRainDetail(day: day, rain: rain, timeZone: timeZone, notice: detailNotice)
+                }
+        } else {
+            // Older caches have only the daily maximum.
+            row
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityIdentifier("weather.daily.row.\(day.id)")
+        }
+    }
+
+    private var row: some View {
         Group {
             if dynamicTypeSize >= .xxLarge {
                 stackedRow
@@ -114,9 +164,6 @@ private struct DailyRow: View {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityIdentifier("weather.daily.row.\(day.id)")
     }
 
     private var standardRow: some View {
@@ -169,7 +216,24 @@ private struct DailyRow: View {
 
     private var precipitationText: some View {
         Group {
-            if let percent = PrecipitationProbability.displayedInteger(day.precipitationProbability) {
+            if let rain {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                layout {
+                    Text(verbatim: [rain.coverage, rain.summary].compactMap { $0 }.joined(separator: " · "))
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                        Text(verbatim: RainStrength.amountText(rain.summaryAmount, locale: locale))
+                            .fontWeight(.semibold)
+                            .layoutPriority(1)
+                        if dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+            } else if let percent = PrecipitationProbability.displayedInteger(day.precipitationProbability) {
                 Text("雨や雪の確率　最大\(percent)%")
             } else {
                 Text("雨や雪の確率　情報なし")
@@ -203,6 +267,10 @@ private struct DailyRow: View {
             : String(localized: "\(day.date.weekdayLabel(in: timeZone))曜日")
         let base = String(localized: "\(dayLabel)、\(day.kind.label)、最低\(degrees(day.tempMin))、最高\(degrees(day.tempMax))")
         let datedBase = String(localized: "\(day.date.monthDayLabel(in: timeZone))、\(base)")
+        if let rain {
+            let amount = rain.summaryAmount.map { RainStrength.amountText($0, locale: locale) }
+            return [datedBase, rain.coverage, rain.summary, amount].compactMap { $0 }.joined(separator: ", ")
+        }
         return DailyForecastCard.precipitationAccessibilityText(base: datedBase, probability: day.precipitationProbability)
     }
 }

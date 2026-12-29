@@ -257,7 +257,13 @@ struct WeatherPageView: View {
                     }
 
                     TimelineView(.everyMinute) { context in
-                        DailyForecastCard(weather: weather, degrees: viewModel.degrees, now: context.date)
+                        DailyForecastCard(
+                            weather: weather, degrees: viewModel.degrees, now: context.date,
+                            isCached: viewModel.cachedBundleIDs.contains(place.id),
+                            showsLastKnownLocation: place.isCurrentLocation && viewModel.showsLastKnownLocation,
+                            // Large text can reflow the cards behind the sheet. Reveal only what moved offscreen.
+                            restoreRow: { target in reader.scrollTo(target) }
+                        )
                     }
 
                     TimelineView(.everyMinute) { context in
